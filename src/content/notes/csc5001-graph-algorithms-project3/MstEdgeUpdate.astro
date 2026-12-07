@@ -1,0 +1,337 @@
+---
+import { simulateUpdate } from './mst-edge-update.ts';
+
+const initial = simulateUpdate(9);
+---
+
+<mst-edge-update>
+  <fieldset>
+    <legend>试调 1 号边新价格：看染色与重边按 ID 替换</legend>
+    <div class="controls">
+      <label>
+        <span
+          >1 号边（1—2）新费用 w_new：<strong data-w-label>{initial.wNew}</strong>（原价 3）</span
+        >
+        <input type="range" min="1" max="12" value={initial.wNew} data-slider />
+      </label>
+      <div class="presets">
+        <button type="button" data-val="1">降价 w_new=1</button>
+        <button type="button" data-val="5">小涨 w_new=5</button>
+        <button type="button" data-val="9">大涨 w_new=9</button>
+      </div>
+    </div>
+
+    <div class="stage">
+      <svg viewBox="0 0 260 150" aria-label="三节点含重边的最小生成树更新示意图">
+        <!-- Cut dashed line shown when w_new > 3 -->
+        <line x1="94" y1="14" x2="94" y2="136" class="cut-line" data-cut></line>
+
+        <!-- Edge 1: 1-2 (top arc) -->
+        <path d="M54,66 Q94,32 134,50" class="edge dropped" data-edge="1"></path>
+        <text x="94" y="34" text-anchor="middle" class="edge-lbl" data-elbl="1">1: 9</text>
+
+        <!-- Edge 2: 1-2 parallel (lower arc) -->
+        <path d="M54,82 Q94,86 134,58" class="edge in-mst" data-edge="2"></path>
+        <text x="122" y="83" text-anchor="middle" class="edge-lbl" data-elbl="2"
+          >2(重边): 7</text
+        >
+
+        <!-- Edge 3: 2-3 -->
+        <line x1="150" y1="48" x2="210" y2="112" class="edge in-mst" data-edge="3"></line>
+        <text x="195" y="74" text-anchor="middle" class="edge-lbl">3: 4</text>
+
+        <!-- Edge 4: 1-3 -->
+        <line x1="56" y1="84" x2="204" y2="118" class="edge" data-edge="4"></line>
+        <text x="128" y="122" text-anchor="middle" class="edge-lbl">4: 10</text>
+
+        <!-- Nodes -->
+        <g class="node comp-a" data-v="1">
+          <circle cx="44" cy="75" r="15"></circle>
+          <text x="44" y="79" text-anchor="middle">1</text>
+        </g>
+        <g class="node comp-b" data-v="2">
+          <circle cx="144" cy="46" r="15"></circle>
+          <text x="144" y="50" text-anchor="middle">2</text>
+        </g>
+        <g class="node comp-b" data-v="3">
+          <circle cx="215" cy="116" r="15"></circle>
+          <text x="215" y="120" text-anchor="middle">3</text>
+        </g>
+      </svg>
+
+      <div class="scan-table-wrap">
+        <output data-summary>{initial.summary}</output>
+        <div class="scan-list" data-scan>
+          <div class="scan-row chosen" data-dec-row hidden>
+            <code>w_new ≤ w_old (3)</code>
+            <span>无需拆边或 BFS，直接扣减差价并保留原 MST &#123;1, 3&#125;</span>
+          </div>
+          {
+            initial.scanned.map((item) => (
+              <div
+                class:list={['scan-row', { chosen: item.chosen }]}
+                data-scan-eid={item.eid}
+              >
+                <code data-scan-code>
+                  ID {item.eid} ({item.u}-{item.v}, 费 {item.effectiveWeight})
+                </code>
+                <span data-scan-note>{item.note}</span>
+              </div>
+            ))
+          }
+        </div>
+      </div>
+    </div>
+  </fieldset>
+</mst-edge-update>
+
+<script>
+  import { simulateUpdate } from './mst-edge-update.ts';
+
+  class MstEdgeUpdate extends HTMLElement {
+    connectedCallback() {
+      const slider = this.querySelector<HTMLInputElement>('[data-slider]');
+      const wLabel = this.querySelector('[data-w-label]');
+      const summaryEl = this.querySelector('[data-summary]');
+      const decRow = this.querySelector<HTMLElement>('[data-dec-row]');
+      const cutLine = this.querySelector<SVGElement>('[data-cut]');
+      const edge1Lbl = this.querySelector('[data-elbl="1"]');
+      const presets = Array.from(this.querySelectorAll<HTMLButtonElement>('[data-val]'));
+
+      if (!slider || !wLabel || !summaryEl || !decRow || !cutLine || !edge1Lbl) return;
+
+      const render = (val: number) => {
+        const res = simulateUpdate(val);
+        wLabel.textContent = String(val);
+        edge1Lbl.textContent = `1: ${val}`;
+        summaryEl.textContent = res.summary;
+
+        const isInc = res.branch === 'increase';
+        cutLine.style.opacity = isInc ? '1' : '0';
+
+        [1, 2, 3].forEach((v) => {
+          const nodeG = this.querySelector(`[data-v="${v}"]`);
+          if (!nodeG) return;
+          nodeG.classList.toggle('comp-a', isInc && res.comp[v] === 1);
+          nodeG.classList.toggle('comp-b', isInc && res.comp[v] === 0);
+        });
+
+        [1, 2, 3, 4].forEach((eid) => {
+          const edgeEl = this.querySelector(`[data-edge="${eid}"]`);
+          if (!edgeEl) return;
+          edgeEl.classList.toggle('in-mst', res.newMst.includes(eid));
+          edgeEl.classList.toggle('dropped', eid === 1 && res.replaced);
+        });
+
+        presets.forEach((btn) => {
+          btn.setAttribute('aria-pressed', String(Number(btn.dataset.val) === val));
+        });
+
+        decRow.hidden = isInc;
+        [1, 2, 3, 4].forEach((eid) => {
+          const row = this.querySelector<HTMLElement>(`[data-scan-eid="${eid}"]`);
+          if (!row) return;
+          row.hidden = !isInc;
+          if (isInc) {
+            const item = res.scanned.find((s) => s.eid === eid);
+            if (!item) return;
+            row.classList.toggle('chosen', item.chosen);
+            const codeEl = row.querySelector('[data-scan-code]');
+            const noteEl = row.querySelector('[data-scan-note]');
+            if (codeEl)
+              codeEl.textContent = `ID ${item.eid} (${item.u}-${item.v}, 费 ${item.effectiveWeight})`;
+            if (noteEl) noteEl.textContent = item.note;
+          }
+        });
+      };
+
+      slider.oninput = () => render(Number(slider.value));
+      presets.forEach((btn) => {
+        btn.onclick = () => {
+          const v = Number(btn.dataset.val);
+          slider.value = String(v);
+          render(v);
+        };
+      });
+
+      render(Number(slider.value));
+    }
+  }
+
+  customElements.define('mst-edge-update', MstEdgeUpdate);
+</script>
+
+<style>
+  mst-edge-update {
+    display: block;
+    margin-block: 1.75rem;
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+
+  fieldset {
+    min-inline-size: 0;
+    padding: clamp(0.65rem, 3vw, 1.1rem);
+    border: 1px solid var(--line);
+    background: var(--paper-raised);
+  }
+
+  legend {
+    padding-inline: 0.4rem;
+    font-weight: 650;
+  }
+
+  .controls {
+    display: grid;
+    gap: 0.6rem;
+    margin-bottom: 0.9rem;
+  }
+
+  label span {
+    display: block;
+    margin-bottom: 0.2rem;
+  }
+
+  input[type='range'] {
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    accent-color: var(--accent);
+  }
+
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .presets button {
+    min-height: 2.75rem;
+    padding: 0.35rem 0.7rem;
+    border: 1px solid var(--ink-soft);
+    border-radius: 0.2rem;
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+
+  .presets button[aria-pressed='true'] {
+    border-color: var(--accent);
+    box-shadow: inset 0 -3px var(--accent);
+    font-weight: 650;
+  }
+
+  .stage {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+    gap: 1rem;
+    align-items: start;
+  }
+
+  svg {
+    display: block;
+    width: 100%;
+    max-width: 18rem;
+    margin-inline: auto;
+    color: var(--ink);
+  }
+
+  .cut-line {
+    stroke: var(--accent);
+    stroke-width: 1.8;
+    stroke-dasharray: 4 3;
+    transition: opacity 0.15s;
+  }
+
+  .edge {
+    fill: none;
+    stroke: var(--line);
+    stroke-width: 1.6;
+    stroke-dasharray: 3 3;
+  }
+
+  .edge.in-mst {
+    stroke: var(--accent);
+    stroke-width: 3;
+    stroke-dasharray: none;
+  }
+
+  .edge.dropped {
+    stroke: var(--ink-soft);
+    stroke-width: 1.4;
+    stroke-dasharray: 4 4;
+  }
+
+  .edge-lbl {
+    fill: var(--ink);
+    font-size: 11px;
+    font-weight: 600;
+  }
+
+  .node circle {
+    fill: var(--paper);
+    stroke: var(--ink);
+    stroke-width: 2;
+  }
+
+  .node text {
+    fill: var(--ink);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .node.comp-a circle {
+    fill: var(--paper);
+    stroke: var(--accent);
+    stroke-width: 3.4;
+  }
+
+  .node.comp-a text {
+    fill: var(--ink);
+  }
+
+  .node.comp-b circle {
+    fill: var(--paper);
+    stroke: var(--ink);
+    stroke-width: 2.5;
+  }
+
+  .scan-table-wrap {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  output {
+    display: block;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scan-list {
+    display: grid;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .scan-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.25rem 0.5rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+  }
+
+  .scan-row[hidden] {
+    display: none;
+  }
+
+  .scan-row.chosen {
+    border-color: var(--accent);
+    font-weight: 650;
+  }
+</style>
