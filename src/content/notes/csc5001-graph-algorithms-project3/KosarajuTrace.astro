@@ -47,10 +47,21 @@ const initial = getStep('pass1-from-3', 0);
           </marker>
         </defs>
         <g data-edges>
-          <path d="M64,53 Q95,38 117,53" class="edge" marker-end="url(#kt-arr)"></path>
-          <path d="M121,75 Q95,90 69,75" class="edge" marker-end="url(#kt-arr)"></path>
-          <path d="M198,64 L156,64" class="edge accent" marker-end="url(#kt-arr-acc)"
-          ></path>
+          <path
+            d="M119,53 Q95,38 68,53"
+            class="edge accent"
+            data-e="12"
+            marker-end="url(#kt-arr-acc)"></path>
+          <path
+            d="M67,75 Q95,90 116,75"
+            class="edge accent"
+            data-e="21"
+            marker-end="url(#kt-arr-acc)"></path>
+          <path
+            d="M199,64 L156,64"
+            class="edge accent"
+            data-e="23"
+            marker-end="url(#kt-arr-acc)"></path>
         </g>
         <g data-nodes>
           <g class="node" data-node="1">
@@ -107,7 +118,9 @@ const initial = getStep('pass1-from-3', 0);
       );
       const prevBtn = this.querySelector<HTMLButtonElement>('[data-prev]');
       const nextBtn = this.querySelector<HTMLButtonElement>('[data-next]');
-      const edgesG = this.querySelector('[data-edges]');
+      const p12 = this.querySelector<SVGPathElement>('[data-e="12"]');
+      const p21 = this.querySelector<SVGPathElement>('[data-e="21"]');
+      const p23 = this.querySelector<SVGPathElement>('[data-e="23"]');
       const titleEl = this.querySelector('[data-title]');
       const counterEl = this.querySelector('[data-counter]');
       const descEl = this.querySelector('[data-desc]');
@@ -118,7 +131,9 @@ const initial = getStep('pass1-from-3', 0);
       if (
         !prevBtn ||
         !nextBtn ||
-        !edgesG ||
+        !p12 ||
+        !p21 ||
+        !p23 ||
         !titleEl ||
         !counterEl ||
         !descEl ||
@@ -150,19 +165,30 @@ const initial = getStep('pass1-from-3', 0);
         stackEl.textContent = st.stack.length ? st.stack.join(' → ') : '空';
         dirEl.textContent = st.reversed ? '反图 Gᴿ（箭头反向）' : '原图 G（1↔2→3）';
 
-        // Update edges
-        const e12 = st.reversed
-          ? '<path d="M119,53 Q95,38 68,53" class="edge accent" marker-end="url(#kt-arr-acc)" />'
-          : '<path d="M64,53 Q95,38 117,53" class="edge" marker-end="url(#kt-arr)" />';
-        const e21 = st.reversed
-          ? '<path d="M67,75 Q95,90 116,75" class="edge accent" marker-end="url(#kt-arr-acc)" />'
-          : '<path d="M120,75 Q95,90 69,75" class="edge" marker-end="url(#kt-arr)" />';
-        const e23 = st.reversed
-          ? '<path d="M199,64 L156,64" class="edge accent" marker-end="url(#kt-arr-acc)" />'
-          : st.blockedEdge
-            ? '<path d="M151,64 L194,64" class="edge blocked" marker-end="url(#kt-arr-acc)" />'
-            : '<path d="M151,64 L194,64" class="edge" marker-end="url(#kt-arr)" />';
-        edgesG.innerHTML = e12 + e21 + e23;
+        // Update existing static SVG paths so Astro scoped CSS stays attached
+        p12.setAttribute(
+          'd',
+          st.reversed ? 'M119,53 Q95,38 68,53' : 'M64,53 Q95,38 117,53',
+        );
+        p12.setAttribute('class', st.reversed ? 'edge accent' : 'edge');
+        p12.setAttribute('marker-end', st.reversed ? 'url(#kt-arr-acc)' : 'url(#kt-arr)');
+
+        p21.setAttribute(
+          'd',
+          st.reversed ? 'M67,75 Q95,90 116,75' : 'M120,75 Q95,90 69,75',
+        );
+        p21.setAttribute('class', st.reversed ? 'edge accent' : 'edge');
+        p21.setAttribute('marker-end', st.reversed ? 'url(#kt-arr-acc)' : 'url(#kt-arr)');
+
+        p23.setAttribute('d', st.reversed ? 'M199,64 L156,64' : 'M151,64 L194,64');
+        p23.setAttribute(
+          'class',
+          st.reversed ? 'edge accent' : st.blockedEdge ? 'edge blocked' : 'edge',
+        );
+        p23.setAttribute(
+          'marker-end',
+          st.reversed || st.blockedEdge ? 'url(#kt-arr-acc)' : 'url(#kt-arr)',
+        );
 
         // Update nodes
         [1, 2, 3].forEach((id) => {

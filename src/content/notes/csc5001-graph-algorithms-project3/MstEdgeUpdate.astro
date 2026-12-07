@@ -32,7 +32,7 @@ const initial = simulateUpdate(9);
 
         <!-- Edge 2: 1-2 parallel (lower arc) -->
         <path d="M54,82 Q94,86 134,58" class="edge in-mst" data-edge="2"></path>
-        <text x="92" y="92" text-anchor="middle" class="edge-lbl" data-elbl="2"
+        <text x="122" y="83" text-anchor="middle" class="edge-lbl" data-elbl="2"
           >2(重边): 7</text
         >
 
@@ -62,13 +62,20 @@ const initial = simulateUpdate(9);
       <div class="scan-table-wrap">
         <output data-summary>{initial.summary}</output>
         <div class="scan-list" data-scan>
+          <div class="scan-row chosen" data-dec-row hidden>
+            <code>w_new ≤ w_old (3)</code>
+            <span>无需拆边或 BFS，直接扣减差价并保留原 MST &#123;1, 3&#125;</span>
+          </div>
           {
             initial.scanned.map((item) => (
-              <div class:list={['scan-row', { chosen: item.chosen }]}>
-                <code>
+              <div
+                class:list={['scan-row', { chosen: item.chosen }]}
+                data-scan-eid={item.eid}
+              >
+                <code data-scan-code>
                   ID {item.eid} ({item.u}-{item.v}, 费 {item.effectiveWeight})
                 </code>
-                <span>{item.note}</span>
+                <span data-scan-note>{item.note}</span>
               </div>
             ))
           }
@@ -86,12 +93,12 @@ const initial = simulateUpdate(9);
       const slider = this.querySelector<HTMLInputElement>('[data-slider]');
       const wLabel = this.querySelector('[data-w-label]');
       const summaryEl = this.querySelector('[data-summary]');
-      const scanEl = this.querySelector('[data-scan]');
+      const decRow = this.querySelector<HTMLElement>('[data-dec-row]');
       const cutLine = this.querySelector<SVGElement>('[data-cut]');
       const edge1Lbl = this.querySelector('[data-elbl="1"]');
       const presets = Array.from(this.querySelectorAll<HTMLButtonElement>('[data-val]'));
 
-      if (!slider || !wLabel || !summaryEl || !scanEl || !cutLine || !edge1Lbl) return;
+      if (!slider || !wLabel || !summaryEl || !decRow || !cutLine || !edge1Lbl) return;
 
       const render = (val: number) => {
         const res = simulateUpdate(val);
@@ -120,17 +127,22 @@ const initial = simulateUpdate(9);
           btn.setAttribute('aria-pressed', String(Number(btn.dataset.val) === val));
         });
 
-        if (!isInc) {
-          scanEl.innerHTML =
-            '<div class="scan-row chosen"><code>w_new ≤ w_old (3)</code><span>无需拆边或 BFS，直接扣减差价并保留原 MST {1, 3}</span></div>';
-        } else {
-          scanEl.innerHTML = res.scanned
-            .map(
-              (item) =>
-                `<div class="scan-row${item.chosen ? ' chosen' : ''}"><code>ID ${item.eid} (${item.u}-${item.v}, 费 ${item.effectiveWeight})</code><span>${item.note}</span></div>`,
-            )
-            .join('');
-        }
+        decRow.hidden = isInc;
+        [1, 2, 3, 4].forEach((eid) => {
+          const row = this.querySelector<HTMLElement>(`[data-scan-eid="${eid}"]`);
+          if (!row) return;
+          row.hidden = !isInc;
+          if (isInc) {
+            const item = res.scanned.find((s) => s.eid === eid);
+            if (!item) return;
+            row.classList.toggle('chosen', item.chosen);
+            const codeEl = row.querySelector('[data-scan-code]');
+            const noteEl = row.querySelector('[data-scan-note]');
+            if (codeEl)
+              codeEl.textContent = `ID ${item.eid} (${item.u}-${item.v}, 费 ${item.effectiveWeight})`;
+            if (noteEl) noteEl.textContent = item.note;
+          }
+        });
       };
 
       slider.oninput = () => render(Number(slider.value));
@@ -312,6 +324,10 @@ const initial = simulateUpdate(9);
     padding: 0.35rem 0.5rem;
     border: 1px solid var(--line);
     background: var(--paper);
+  }
+
+  .scan-row[hidden] {
+    display: none;
   }
 
   .scan-row.chosen {
