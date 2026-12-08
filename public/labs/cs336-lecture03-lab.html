@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CS336 Lecture 3 交互式学习实验室</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #64748b;
+      --border: #e2e8f0;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --warn: #ea580c;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --accent: #3b82f6;
+        --accent-soft: rgba(59, 130, 246, 0.14);
+        --warn: #f97316;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      padding: 24px 16px 48px;
+    }
+    .container { max-width: 1060px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 { margin: 0; font-size: 1.45rem; }
+    .sub { color: var(--muted); font-size: 0.9rem; margin-top: 4px; }
+    .back-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 0.9rem;
+      padding: 6px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--card);
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .tab-btn, .pill-btn {
+      cursor: pointer;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      font-size: 0.88rem;
+    }
+    .tab-btn.active, .pill-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 600;
+    }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .grid-2 { display: grid; grid-template-columns: 320px 1fr; gap: 16px; }
+    @media (max-width: 760px) { .grid-2 { grid-template-columns: 1fr; } }
+    .node-btn {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    .node-btn.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      font-weight: 600;
+    }
+    .sliders {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin: 14px 0;
+    }
+    .slider-box {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 0.86rem;
+    }
+    .slider-box input { width: 100%; margin-top: 6px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .kpi {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .kpi .val {
+      font-size: 1.25rem;
+      font-weight: 700;
+      font-family: ui-monospace, monospace;
+      margin: 4px 0;
+    }
+    .bar {
+      height: 18px;
+      border-radius: 9px;
+      overflow: hidden;
+      display: flex;
+      background: var(--border);
+      margin: 8px 0;
+    }
+    .mask-wrap {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 760px) { .mask-wrap { grid-template-columns: 1fr; } }
+    .matrix {
+      display: grid;
+      grid-template-columns: repeat(16, 1fr);
+      gap: 2px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .cell { aspect-ratio: 1; border-radius: 2px; background: var(--border); }
+    .cell.on { background: var(--accent); }
+    .cell.jump { background: #38bdf8; }
+    code {
+      font-family: ui-monospace, monospace;
+      background: var(--accent-soft);
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 0.85em;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Stanford CS336 Lecture 3 交互式学习实验室</h1>
+        <div class="sub">现代 Transformer 架构拆解 · 推理访存账与 GQA 模拟 · 稳定性沙盒 · 长上下文稀疏掩码</div>
+      </div>
+      <a class="back-link" href="/writing/cs336-architectures/">← 返回 CS336 学习记录 03</a>
+    </header>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="t1">1. 现代架构逐层拆解</button>
+      <button class="tab-btn" data-tab="t2">2. 推理访存账 &amp; GQA 模拟器</button>
+      <button class="tab-btn" data-tab="t3">3. 稳定性三防线沙盒</button>
+      <button class="tab-btn" data-tab="t4">4. 长上下文掩码实验室</button>
+    </div>
+
+    <section class="panel active" id="t1">
+      <div class="grid-2">
+        <div id="arch-nav"></div>
+        <div class="card" id="arch-card"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="t2">
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          <button class="pill-btn" data-p="llama8b">Llama-3 8B (GQA 32→8)</button>
+          <button class="pill-btn" data-p="longctx">32K 长上下文 (N=32768)</button>
+          <button class="pill-btn" data-p="highb">高并发服务 (B=64, GQA)</button>
+          <button class="pill-btn" data-p="mha">传统 MHA 对照 (G=H)</button>
+        </div>
+        <div class="sliders">
+          <div class="slider-box">Batch Size <strong>B = <span id="lb">8</span></strong><input id="sb" type="range" min="1" max="128" value="8"></div>
+          <div class="slider-box">序列长度 <strong>N = <span id="ln">4096</span></strong><input id="sn" type="range" min="256" max="32768" step="256" value="4096"></div>
+          <div class="slider-box">模型宽度 <strong>D = <span id="ld">4096</span></strong><input id="sd" type="range" min="512" max="8192" step="512" value="4096"></div>
+          <div class="slider-box">Query 头数 <strong>H = <span id="lh">32</span></strong><input id="sh" type="range" min="4" max="64" step="4" value="32"></div>
+          <div class="slider-box">KV 分组数 <strong>G = <span id="lg">8</span></strong><input id="sg" type="range" min="1" max="32" step="1" value="8"></div>
+          <div class="slider-box">模型层数 <strong>L = <span id="ll">32</span></strong><input id="sl" type="range" min="8" max="80" step="4" value="32"></div>
+        </div>
+        <div class="kpis" id="kv-kpis"></div>
+        <div id="kv-bar"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="t3">
+      <div class="card">
+        <div class="sliders">
+          <div class="slider-box">Logit 放大倍率 <strong>scale = <span id="lsc">12</span></strong><input id="ssc" type="range" min="1" max="80" value="12"></div>
+          <div class="slider-box">Soft-capping 阈值 <strong>c = <span id="lcp">30</span></strong><input id="scp" type="range" min="5" max="60" value="30"></div>
+          <div class="slider-box">输出整体漂移 <strong>Δ = <span id="lsh">0</span></strong><input id="ssh" type="range" min="0" max="40" value="0"></div>
+        </div>
+        <div id="stab-detail"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="t4">
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+          <button class="pill-btn active" data-m="full">Full Causal (O(N²))</button>
+          <button class="pill-btn" data-m="window">Sliding Window (W=4)</button>
+          <button class="pill-btn" data-m="strided">Strided Sparse</button>
+          <button class="pill-btn" data-m="block">Fixed Block + Summary</button>
+          <button class="pill-btn" data-m="alt">3:1 交替层 (Gemma / GPT-OSS)</button>
+        </div>
+        <div class="mask-wrap">
+          <div class="matrix" id="mat"></div>
+          <div id="mat-desc"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const stages = [
+      { title: '1. Pre-Norm 残差流', tag: '[B, N, D] 直通主干', eq: 'x_{l+1} = x_l + Sublayer(RMSNorm(x_l))', why: '归一化移入分支内部，梯度沿残差主干无阻尼直传，摆脱对脆弱 warmup 的依赖。', note: '主干上不再放 Norm；只在走完所有 L 层后做一次 Final RMSNorm。' },
+      { title: '2. RMSNorm（无 bias）', tag: '[B, N, D] → [B, N, D]', eq: 'RMSNorm(x) = x / sqrt(mean(x²) + ε) ⊙ g', why: '省去减均值与 bias 读写，大幅降低 memory-bound 算子的显存带宽开销。', note: '省的是 HBM 搬运和 kernel 延迟，而不是 FLOPs。' },
+      { title: '3. GQA / MQA 分组查询', tag: 'W_K, W_V: [D, G·k]', eq: 'Decode 访存: (G/H)·B·N²·D + N·D²', why: '保持 H 个 Q 头，将 K/V 缩减为 G 组共享，直接按比例削减 KV Cache 显存与带宽。', note: 'GQA 不直接省去权重重读 N·D²，但腾出的显存能容纳更大 Batch B，从而间接摊薄 1/B。' },
+      { title: '4. QK-Norm → RoPE', tag: '仅作用于 Q, K', eq: '⟨R_m q, R_n k⟩ = g(q, k, m - n)', why: 'QK-Norm 限制向量模长防点积爆炸，RoPE 用 d/2 组 2D 旋转注入相对位置。', note: '不作用于 V；旋转角 θ_i 为固定几何级数，不是随机初始化参数。' },
+      { title: '5. Logit Soft-Capping', tag: 'Softmax 门前限幅', eq: 'c · tanh(logits / c)', why: '平滑把打分限制在 (-c, c)，避免极端大值引发注意力熵塌缩，同时保留非零梯度。', note: '会打断标准 FlashAttention 融合，需要自定义内核支持。' },
+      { title: '6. SwiGLU FFN', tag: '中间维度 8/3 D', eq: '(SiLU(xW_1) ⊙ xW_3) W_2', why: '引入逐特征门控分支，同等参数量下损失与基准表现显著优于 GELU。', note: '3 个矩阵把隐藏宽从 4D 缩到 8/3 D ≈ 2.67D（再对齐 64/128 倍数）以对齐 8D² 参数量。' },
+      { title: '7. Output z-loss', tag: '输出层 Loss 正则', eq: 'L = L_CE + λ · (log Σ exp(z_i))²', why: '消除 Softmax 平移不变性导致的 logits 整体向上漂移，防止数值溢出。', note: '将 log Z 锚定在 0 附近，不损害词表相对排序。' }
+    ];
+    const nav = document.getElementById('arch-nav');
+    const card = document.getElementById('arch-card');
+    function showStage(i) {
+      nav.innerHTML = stages.map((s, idx) => `<button class="node-btn ${idx === i ? 'active' : ''}" onclick="showStage(${idx})">${s.title}</button>`).join('');
+      const s = stages[i];
+      card.innerHTML = `<h3>${s.title}</h3><p><code>${s.tag}</code> &nbsp; <code>${s.eq}</code></p><p><strong>核心动机：</strong>${s.why}</p><p><strong>易混点：</strong>${s.note}</p>`;
+    }
+    showStage(0);
+
+    document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('.tab-btn').forEach(x => x.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      document.getElementById(b.dataset.tab).classList.add('active');
+    }));
+
+    const ids = ['b','n','d','h','g','l'];
+    const els = Object.fromEntries(ids.map(k => [k, document.getElementById('s' + k)]));
+    function calcKV() {
+      const B = +els.b.value, N = +els.n.value, D = +els.d.value, H = +els.h.value;
+      if (+els.g.value > H) els.g.value = H;
+      els.g.max = H;
+      const G = +els.g.value, L = +els.l.value;
+      ids.forEach(k => document.getElementById('l' + k).textContent = els[k].value);
+      const kvGB = (4 * L * B * N * D * (G / H)) / (1024 ** 3);
+      const tKV = (G / H) * (N / D);
+      const tW = 1 / B;
+      const ai = 1 / (tKV + tW);
+      const pct = (tKV / (tKV + tW)) * 100;
+      document.getElementById('kv-kpis').innerHTML = `
+        <div class="kpi"><div>静态 KV Cache (BF16)</div><div class="val">${kvGB.toFixed(2)} GB</div><div>压缩比 ${(H/G).toFixed(1)}×</div></div>
+        <div class="kpi"><div>KV 带宽项 (G/H)·(N/D)</div><div class="val">${tKV.toFixed(3)}</div><div>Θ((G/H)·B·N²·D)</div></div>
+        <div class="kpi"><div>权重重读项 1/B</div><div class="val">${tW.toFixed(3)}</div><div>Θ(N·D²)</div></div>
+        <div class="kpi"><div>Decode 算术强度</div><div class="val">${ai.toFixed(2)}</div><div>${ai < 50 ? 'Memory-Bound' : '均衡'}</div></div>
+      `;
+      document.getElementById('kv-bar').innerHTML = `
+        <div>KV Cache 搬运占比 <strong>${pct.toFixed(1)}%</strong> vs. 权重重读占比 <strong>${(100-pct).toFixed(1)}%</strong></div>
+        <div class="bar"><div style="width:${pct}%;background:#2563eb"></div><div style="width:${100-pct}%;background:#ea580c"></div></div>
+      `;
+    }
+    ids.forEach(k => els[k].addEventListener('input', calcKV));
+    document.querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => {
+      const m = { llama8b:[8,4096,4096,32,8,32], longctx:[4,32768,4096,32,8,32], highb:[64,4096,4096,32,8,32], mha:[8,4096,4096,32,32,32] }[b.dataset.p];
+      ids.forEach((k, i) => els[k].value = m[i]);
+      calcKV();
+    }));
+    calcKV();
+
+    function calcStab() {
+      const sc = +document.getElementById('ssc').value;
+      const c = +document.getElementById('scp').value;
+      const sh = +document.getElementById('ssh').value;
+      document.getElementById('lsc').textContent = sc;
+      document.getElementById('lcp').textContent = c;
+      document.getElementById('lsh').textContent = sh;
+      const raw = [1.0, 0.7, 0.2, -0.3, -0.8].map(v => v * sc + sh);
+      const cap = raw.map(v => c * Math.tanh(v / c));
+      const sm = a => { const m = Math.max(...a); const e = a.map(x => Math.exp(x - m)); const s = e.reduce((p,q)=>p+q,0); return e.map(x=>x/s); };
+      const pr = sm(raw), pc = sm(cap);
+      const logZ = Math.log(raw.reduce((a,v)=>a+Math.exp(Math.min(v,80)),0));
+      document.getElementById('stab-detail').innerHTML = `
+        <p><strong>无保护最大注意力权重：</strong>${(pr[0]*100).toFixed(2)}% &nbsp;|&nbsp; <strong>Soft-capping (c=${c}) 最大权重：</strong>${(pc[0]*100).toFixed(2)}%</p>
+        <p><strong>输出层 log Z ≈</strong> ${logZ.toFixed(2)} &nbsp;|&nbsp; <strong>z-loss 惩罚 (1e-4·log²Z)：</strong>${(1e-4*logZ*logZ).toFixed(4)}</p>
+        <p style="color:var(--muted)">Raw logits: [${raw.map(v=>v.toFixed(1)).join(', ')}] → Capped: [${cap.map(v=>v.toFixed(1)).join(', ')}]</p>
+      `;
+    }
+    ['ssc','scp','ssh'].forEach(id => document.getElementById(id).addEventListener('input', calcStab));
+    calcStab();
+
+    function renderMat(mode) {
+      const N = 16, W = 4, B = 4;
+      let on = 0, tot = (N*(N+1))/2;
+      const html = [];
+      for (let i=0;i<N;i++) for (let j=0;j<N;j++) {
+        let c = 'cell';
+        if (j <= i) {
+          if (mode === 'full') { c += ' on'; on++; }
+          else if (mode === 'window' && i - j < W) { c += ' on'; on++; }
+          else if (mode === 'strided') {
+            if (i - j < 3) { c += ' on'; on++; }
+            else if ((i - j) % 4 === 0) { c += ' jump'; on++; }
+          } else if (mode === 'block') {
+            if (Math.floor(i/B) === Math.floor(j/B)) { c += ' on'; on++; }
+            else if ((j+1) % B === 0) { c += ' jump'; on++; }
+          } else if (mode === 'alt') {
+            if (i - j < W) { c += ' on'; on++; }
+            else if (i % 4 === 3) { c += ' jump'; on++; }
+          }
+        }
+        html.push(`<div class="${c}"></div>`);
+      }
+      document.getElementById('mat').innerHTML = html.join('');
+      const desc = {
+        full: ['Full Causal Attention', '每步关注全部历史，复杂度 O(N²)。'],
+        window: ['Sliding Window (W=4)', '仅关注最近 W 个词，KV Cache 封顶在 O(W)。'],
+        strided: ['Strided Sparse (Child et al. 2019)', '局部窗口 + 步长跳连，但硬件实现不友好。'],
+        block: ['Fixed Block + Summary', '块内全连接 + 块尾摘要竖条，可能割裂跨块上下文。'],
+        alt: ['3:1 交替层 (Gemma 2/3, Llama 4, GPT-OSS)', '多数层用 Sliding Window 锁死 KV 上限，隔几层插 1 层 Full Attention 打通全局。']
+      }[mode];
+      document.getElementById('mat-desc').innerHTML = `<h3>${desc[0]}</h3><p><code>活跃连接占比: ${((on/tot)*100).toFixed(1)}% (${on}/${tot})</code></p><p>${desc[1]}</p>`;
+    }
+    document.querySelectorAll('[data-m]').forEach(b => b.addEventListener('click', () => {
+      document.querySelectorAll('[data-m]').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      renderMat(b.dataset.m);
+    }));
+    renderMat('full');
+  </script>
+</body>
+</html>

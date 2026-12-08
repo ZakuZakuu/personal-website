@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 740" width="880" height="740" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#334155"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#0f766e"/>
+    </marker>
+  </defs>
+
+  <rect width="880" height="740" rx="16" fill="#ffffff"/>
+  <text x="440" y="34" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">Modern Decoder-Only Transformer Architecture (CS336 Lecture 3)</text>
+  <text x="440" y="54" text-anchor="middle" font-size="12" fill="#64748b">Pre-Norm Residual Stream · RMSNorm · GQA · QK-Norm · RoPE · SwiGLU · z-loss</text>
+
+  <!-- Top Output Stack -->
+  <text x="440" y="84" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">Next Token Probabilities</text>
+  <line x1="440" y1="112" x2="440" y2="91" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="454" y="105" font-size="11" font-family="ui-monospace, monospace" fill="#475569">[B, N, V]</text>
+
+  <rect x="340" y="112" width="200" height="32" rx="8" fill="#fce7f3" stroke="#db2777" stroke-width="1.4"/>
+  <text x="440" y="132" text-anchor="middle" font-size="12.5" font-weight="600" fill="#9d174d">Softmax (+ z-loss)</text>
+  <line x1="440" y1="158" x2="440" y2="145" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="340" y="158" width="200" height="32" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.4"/>
+  <text x="440" y="178" text-anchor="middle" font-size="12.5" font-weight="600" fill="#991b1b">LM Head (Unembedding)</text>
+  <line x1="440" y1="204" x2="440" y2="191" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow)"/>
+
+  <rect x="340" y="204" width="200" height="32" rx="8" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.4"/>
+  <text x="440" y="224" text-anchor="middle" font-size="12.5" font-weight="600" fill="#5b21b6">Final RMSNorm</text>
+
+  <!-- Block Exit Arrow -->
+  <path d="M 190 296 L 190 250 L 440 250 L 440 237" fill="none" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="454" y="254" font-size="11" font-family="ui-monospace, monospace" fill="#475569">[B, N, D]</text>
+
+  <!-- Transformer Block Outer Container -->
+  <rect x="130" y="264" width="640" height="392" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.6" stroke-dasharray="6 4"/>
+  <text x="148" y="285" font-size="13" font-weight="700" fill="#1e293b">Transformer Block (× L Layers)</text>
+
+  <!-- Residual Stream Label -->
+  <text x="116" y="468" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f766e" transform="rotate(-90 116 468)">Residual Stream (Uninterrupted Pre-Norm Trunk)</text>
+
+  <!-- Residual Trunk Vertical Line -->
+  <line x1="190" y1="674" x2="190" y2="454" stroke="#0f766e" stroke-width="2.4" marker-end="url(#arrow-accent)"/>
+  <line x1="190" y1="426" x2="190" y2="324" stroke="#0f766e" stroke-width="2.4" marker-end="url(#arrow-accent)"/>
+
+  <!-- Upper Stage: SwiGLU FFN -->
+  <rect x="235" y="294" width="510" height="156" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="252" y="314" font-size="12.5" font-weight="700" fill="#1e293b">SwiGLU FFN (Width = 8/3 D)</text>
+
+  <!-- Branch into SwiGLU -->
+  <line x1="190" y1="428" x2="386" y2="428" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="388" y="414" width="164" height="28" rx="6" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1.3"/>
+  <text x="470" y="432" text-anchor="middle" font-size="12" font-weight="600" fill="#3730a3">RMSNorm</text>
+
+  <!-- Split to W1+SiLU and W3 -->
+  <path d="M 470 414 L 470 403 L 365 403 L 365 394" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 470 414 L 470 403 L 585 403 L 585 394" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <rect x="285" y="366" width="160" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+  <text x="365" y="384" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">Linear W1 + SiLU</text>
+
+  <rect x="515" y="366" width="140" height="28" rx="6" fill="#fef3c7" stroke="#d97706" stroke-width="1.3"/>
+  <text x="585" y="384" text-anchor="middle" font-size="11.5" font-weight="600" fill="#92400e">Linear W3 (Gate)</text>
+
+  <!-- Elementwise Multiply -->
+  <circle cx="470" cy="348" r="11" fill="#ffffff" stroke="#334155" stroke-width="1.5"/>
+  <text x="470" y="352" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">×</text>
+  <path d="M 365 366 L 365 348 L 458 348" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <path d="M 585 366 L 585 348 L 482 348" fill="none" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Linear W2 -->
+  <line x1="470" y1="337" x2="470" y2="326" stroke="#334155" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="395" y="298" width="150" height="27" rx="6" fill="#f3e8ff" stroke="#9333ea" stroke-width="1.3"/>
+  <text x="470" y="315" text-anchor="middle" font-size="12" font-weight="600" fill="#6b21a8">Linear W2</text>
+
+  <!-- Add back to Residual Stream (Top +) -->
+  <circle cx="190" cy="311" r="13" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  <text x="190" y="316" text-anchor="middle" font-size="16" font-weight="700" fill="#0f766e">+</text>
+  <line x1="395" y1="311" x2="205" y2="311" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Lower Stage: Attention (GQA) -->
+  <rect x="235" y="464" width="510" height="182" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.4"/>
+  <text x="252" y="484" font-size="12.5" font-weight="700" fill="#1e293b">Attention (GQA / MHA)</text>
+
+  <!-- Branch into Attention -->
+  <line x1="190" y1="628" x2="386" y2="628" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+  <rect x="388" y="614" width="164" height="26" rx="6" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.3"/>
+  <text x="470" y="631" text-anchor="middle" font-size="12" font-weight="600" fill="#115e59">RMSNorm</text>
+
+  <!-- Split to Q, K, V -->
+  <path d="M 470 614 L 470 605 L 335 605 L 335 597" fill="none" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="470" y1="614" x2="470" y2="597" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M 470 614 L 470 605 L 645 605 L 645 597" fill="none" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+  <rect x="285" y="571" width="100" height="25" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="335" y="587" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1e40af">Q (H heads)</text>
+
+  <rect x="415" y="571" width="110" height="25" rx="6" fill="#dbeafe" stroke="#2563eb" stroke-width="1.3"/>
+  <text x="470" y="587" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1e40af">K (G shared)</text>
+
+  <rect x="590" y="571" width="110" height="25" rx="6" fill="#dcfce7" stroke="#16a34a" stroke-width="1.3"/>
+  <text x="645" y="587" text-anchor="middle" font-size="11.5" font-weight="600" fill="#166534">V (G shared)</text>
+
+  <!-- QK-Norm + RoPE on Q and K only -->
+  <line x1="335" y1="571" x2="335" y2="538" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="280" y="544" width="110" height="20" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="335" y="558" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">QK-Norm → RoPE</text>
+
+  <line x1="470" y1="571" x2="470" y2="538" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="415" y="544" width="110" height="20" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1"/>
+  <text x="470" y="558" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">QK-Norm → RoPE</text>
+
+  <!-- Scaled Dot Product & Softmax -->
+  <rect x="305" y="505" width="195" height="31" rx="6" fill="#ffedd5" stroke="#ea580c" stroke-width="1.3"/>
+  <text x="402" y="524" text-anchor="middle" font-size="11" font-weight="600" fill="#9a3412">QKᵀ / √k → Softmax</text>
+
+  <!-- Combine with V -->
+  <circle cx="555" cy="485" r="10" fill="#ffffff" stroke="#334155" stroke-width="1.4"/>
+  <text x="555" y="489" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">×</text>
+  <path d="M 402 505 L 402 485 L 544 485" fill="none" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <path d="M 645 571 L 645 485 L 566 485" fill="none" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow)"/>
+
+  <!-- Linear W_O -->
+  <rect x="385" y="471" width="130" height="26" rx="6" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.3"/>
+  <text x="450" y="488" text-anchor="middle" font-size="11.5" font-weight="600" fill="#075985">Linear W_O</text>
+
+  <!-- Add back to Residual Stream (Bottom +) -->
+  <circle cx="190" cy="440" r="13" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+  <text x="190" y="445" text-anchor="middle" font-size="16" font-weight="700" fill="#0f766e">+</text>
+  <path d="M 385 484 L 220 484 L 220 440 L 205 440" fill="none" stroke="#334155" stroke-width="1.6" marker-end="url(#arrow)"/>
+
+  <!-- Bottom Input Stack -->
+  <path d="M 440 676 L 440 666 L 190 666 L 190 658" fill="none" stroke="#0f766e" stroke-width="2" marker-end="url(#arrow-accent)"/>
+  <text x="454" y="672" font-size="11" font-family="ui-monospace, monospace" fill="#475569">[B, N, D]</text>
+
+  <rect x="340" y="676" width="200" height="32" rx="8" fill="#e0e7ff" stroke="#4f46e5" stroke-width="1.4"/>
+  <text x="440" y="696" text-anchor="middle" font-size="12.5" font-weight="600" fill="#3730a3">Token Embedding</text>
+  <line x1="440" y1="724" x2="440" y2="709" stroke="#334155" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="440" y="736" text-anchor="middle" font-size="13" font-weight="700" fill="#0f172a">Input Tokens [B, N]</text>
+</svg>
