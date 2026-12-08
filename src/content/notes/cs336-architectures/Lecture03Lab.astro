@@ -1,0 +1,581 @@
+<lecture03-lab class="cs336-l3-lab">
+  <div class="lab-shell">
+    <div class="lab-topbar">
+      <div>
+        <div class="lab-kicker">STANFORD CS336 · LECTURE 3 INTERACTIVE LAB</div>
+        <div class="lab-title">现代 Transformer 架构与推理系统账实验室</div>
+      </div>
+      <a class="lab-ext" href="/labs/cs336-lecture03-lab.html" target="_blank" rel="noopener">新标签页全屏打开 ↗</a>
+    </div>
+
+    <div class="lab-tabs" role="tablist">
+      <button type="button" class="lab-tab is-active" data-tab="arch">1. 现代架构逐层拆解</button>
+      <button type="button" class="lab-tab" data-tab="kv">2. 推理访存账 &amp; GQA 模拟器</button>
+      <button type="button" class="lab-tab" data-tab="stab">3. 稳定性三防线沙盒</button>
+      <button type="button" class="lab-tab" data-tab="mask">4. 长上下文掩码矩阵</button>
+    </div>
+
+    <!-- Tab 1: Architecture -->
+    <div class="lab-panel is-active" data-panel="arch">
+      <div class="lab-grid-2">
+        <div class="arch-list" id="l3-arch-list"></div>
+        <div class="detail-box" id="l3-arch-detail"></div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Decode Memory & GQA -->
+    <div class="lab-panel" data-panel="kv">
+      <div class="preset-row">
+        <button type="button" class="preset-btn" data-preset="llama8b">Llama-3 8B (GQA 32→8)</button>
+        <button type="button" class="preset-btn" data-preset="longctx">32K 长上下文 (N=32768)</button>
+        <button type="button" class="preset-btn" data-preset="highbatch">高并发服务 (B=64, GQA)</button>
+        <button type="button" class="preset-btn" data-preset="mha">传统 MHA 对照 (G=H)</button>
+      </div>
+      <div class="slider-grid">
+        <label class="ctrl-item">
+          <span>并发 Batch Size <strong>B = <em id="v-b">8</em></strong></span>
+          <input type="range" id="s-b" min="1" max="128" value="8"/>
+        </label>
+        <label class="ctrl-item">
+          <span>序列长度 <strong>N = <em id="v-n">4096</em></strong></span>
+          <input type="range" id="s-n" min="256" max="32768" step="256" value="4096"/>
+        </label>
+        <label class="ctrl-item">
+          <span>模型宽度 <strong>D = <em id="v-d">4096</em></strong></span>
+          <input type="range" id="s-d" min="512" max="8192" step="512" value="4096"/>
+        </label>
+        <label class="ctrl-item">
+          <span>Query 头数 <strong>H = <em id="v-h">32</em></strong></span>
+          <input type="range" id="s-h" min="4" max="64" step="4" value="32"/>
+        </label>
+        <label class="ctrl-item">
+          <span>KV 分组数 <strong>G = <em id="v-g">8</em></strong></span>
+          <input type="range" id="s-g" min="1" max="32" step="1" value="8"/>
+        </label>
+        <label class="ctrl-item">
+          <span>Transformer 层数 <strong>L = <em id="v-l">32</em></strong></span>
+          <input type="range" id="s-l" min="8" max="80" step="4" value="32"/>
+        </label>
+      </div>
+      <div class="kpi-grid" id="l3-kv-kpis"></div>
+      <div class="bar-box" id="l3-kv-bars"></div>
+    </div>
+
+    <!-- Tab 3: Stability -->
+    <div class="lab-panel" data-panel="stab">
+      <div class="slider-grid">
+        <label class="ctrl-item">
+          <span>原始 Logit 放大倍率 <strong>scale = <em id="v-scale">12</em></strong></span>
+          <input type="range" id="s-scale" min="1" max="80" value="12"/>
+        </label>
+        <label class="ctrl-item">
+          <span>Soft-capping 阈值 <strong>c = <em id="v-cap">30</em></strong></span>
+          <input type="range" id="s-cap" min="5" max="60" value="30"/>
+        </label>
+        <label class="ctrl-item">
+          <span>整体正向漂移（z-loss 抑制目标）<strong>Δ = <em id="v-shift">0</em></strong></span>
+          <input type="range" id="s-shift" min="0" max="40" value="0"/>
+        </label>
+      </div>
+      <div class="stab-grid" id="l3-stab-out"></div>
+    </div>
+
+    <!-- Tab 4: Sparse & Long Context Mask -->
+    <div class="lab-panel" data-panel="mask">
+      <div class="preset-row">
+        <button type="button" class="mask-btn is-active" data-mode="full">Full Causal (O(N²))</button>
+        <button type="button" class="mask-btn" data-mode="window">Sliding Window (W=4)</button>
+        <button type="button" class="mask-btn" data-mode="strided">Strided Sparse</button>
+        <button type="button" class="mask-btn" data-mode="block">Fixed Block + Summary</button>
+        <button type="button" class="mask-btn" data-mode="alt">3:1 交替层平均开销</button>
+      </div>
+      <div class="mask-layout">
+        <div class="mask-grid" id="l3-mask-grid"></div>
+        <div class="detail-box" id="l3-mask-info"></div>
+      </div>
+    </div>
+  </div>
+</lecture03-lab>
+
+<style>
+  .cs336-l3-lab {
+    display: block;
+    margin: 1.5rem 0;
+  }
+  .lab-shell {
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 12px;
+    padding: 1.1rem 1.2rem;
+    background: rgba(128, 128, 128, 0.03);
+  }
+  .lab-topbar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 0.9rem;
+  }
+  .lab-kicker {
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    opacity: 0.7;
+  }
+  .lab-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+  }
+  .lab-ext {
+    font-size: 0.82rem;
+    padding: 0.32rem 0.7rem;
+    border-radius: 6px;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    text-decoration: none;
+  }
+  .lab-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.2);
+    padding-bottom: 0.65rem;
+  }
+  .lab-tab, .preset-btn, .mask-btn {
+    cursor: pointer;
+    font-size: 0.82rem;
+    padding: 0.38rem 0.72rem;
+    border-radius: 7px;
+    border: 1px solid rgba(128, 128, 128, 0.28);
+    background: transparent;
+    color: inherit;
+    transition: all 0.15s ease;
+  }
+  .lab-tab.is-active, .mask-btn.is-active {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .lab-panel {
+    display: none;
+  }
+  .lab-panel.is-active {
+    display: block;
+  }
+  .lab-grid-2 {
+    display: grid;
+    grid-template-columns: minmax(210px, 1fr) minmax(260px, 1.5fr);
+    gap: 0.9rem;
+  }
+  @media (max-width: 720px) {
+    .lab-grid-2, .mask-layout {
+      grid-template-columns: 1fr !important;
+    }
+  }
+  .arch-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+  .arch-node {
+    cursor: pointer;
+    text-align: left;
+    padding: 0.5rem 0.75rem;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    background: transparent;
+    color: inherit;
+    font-size: 0.84rem;
+  }
+  .arch-node.is-selected {
+    border-color: #2563eb;
+    background: rgba(37, 99, 235, 0.1);
+    font-weight: 600;
+  }
+  .detail-box {
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    border-radius: 10px;
+    padding: 0.9rem 1rem;
+    font-size: 0.88rem;
+    line-height: 1.6;
+  }
+  .detail-box h4 {
+    margin: 0 0 0.4rem 0;
+    font-size: 0.98rem;
+  }
+  .detail-tag {
+    display: inline-block;
+    font-family: ui-monospace, monospace;
+    font-size: 0.78rem;
+    padding: 0.18rem 0.5rem;
+    border-radius: 5px;
+    background: rgba(37, 99, 235, 0.12);
+    margin-bottom: 0.5rem;
+  }
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin-bottom: 0.85rem;
+  }
+  .slider-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.7rem;
+    margin-bottom: 0.9rem;
+  }
+  .ctrl-item {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+    font-size: 0.82rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.2);
+  }
+  .ctrl-item em {
+    font-style: normal;
+    color: #2563eb;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 0.65rem;
+    margin-bottom: 0.85rem;
+  }
+  .kpi-card {
+    padding: 0.65rem 0.8rem;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.22);
+  }
+  .kpi-label {
+    font-size: 0.75rem;
+    opacity: 0.75;
+  }
+  .kpi-val {
+    font-size: 1.05rem;
+    font-weight: 700;
+    font-family: ui-monospace, monospace;
+    margin: 0.15rem 0;
+  }
+  .kpi-sub {
+    font-size: 0.74rem;
+    opacity: 0.75;
+  }
+  .bar-box {
+    padding: 0.75rem 0.85rem;
+    border-radius: 8px;
+    border: 1px solid rgba(128, 128, 128, 0.22);
+    font-size: 0.82rem;
+  }
+  .bar-track {
+    height: 16px;
+    border-radius: 8px;
+    overflow: hidden;
+    display: flex;
+    background: rgba(128, 128, 128, 0.15);
+    margin: 0.45rem 0;
+  }
+  .stab-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.75rem;
+  }
+  .mask-layout {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 0.9rem;
+    align-items: start;
+  }
+  .mask-grid {
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    gap: 2px;
+    padding: 6px;
+    border: 1px solid rgba(128, 128, 128, 0.25);
+    border-radius: 8px;
+  }
+  .mask-cell {
+    aspect-ratio: 1;
+    border-radius: 2px;
+    background: rgba(128, 128, 128, 0.12);
+  }
+  .mask-cell.is-on {
+    background: #2563eb;
+  }
+  .mask-cell.is-jump {
+    background: #38bdf8;
+  }
+</style>
+
+<script>
+  class Lecture03Lab extends HTMLElement {
+    connectedCallback() {
+      const archStages = [
+        {
+          name: '1. Pre-Norm Residual Stream（残差主干）',
+          shape: '[B, N, D] 直通到底',
+          formula: 'x_{l+1} = x_l + Sublayer(RMSNorm(x_l))',
+          why: '把归一化放进分支，留出一条不被缩放打断的恒等梯度主干，深层训练无需脆弱的精细 warmup。',
+          pitfall: '主干上绝不再插 Norm；Final RMSNorm 只在走出全部 L 层之后、进 LM Head 之前做一次。'
+        },
+        {
+          name: '2. RMSNorm（均方根归一化）',
+          shape: '[B, N, D] → [B, N, D]',
+          formula: 'RMSNorm(x) = x / sqrt(mean(x²) + ε) ⊙ g',
+          why: '去掉减均值与可学习 bias，减少 memory-bound 算子的 HBM 读写搬运。',
+          pitfall: '省下来的不是 FLOPs（归一化 FLOPs 占比极小），而是显存带宽和 kernel 启动延迟。'
+        },
+        {
+          name: '3. GQA / MQA（分组查询注意力）',
+          shape: 'W_Q: [D, H·k] | W_K, W_V: [D, G·k]',
+          formula: 'KV Cache 体积与带宽按 G / H 比例缩放',
+          why: '保留 H 个 Query 头，将 K/V 缩减为 G 组共享，直接砍掉 Decode 访存账里最无解的 N/D 项。',
+          pitfall: 'HBM 显存里实打实只存 G 份 KV（绝不物理复制 H 份）；GQA 不直接减少每步重读权重的 N·D²，而是腾出显存开大 Batch B 间接摊薄 1/B。'
+        },
+        {
+          name: '4. QK-Norm → RoPE（稳压 + 旋转位置）',
+          shape: '仅作用于 Q, K（不作用于 V）',
+          formula: 'q_m = R_{θ,m} RMSNorm(q),  ⟨q_m, k_n⟩ = g(q, k, m - n)',
+          why: '先用 QK-Norm 锁住向量模长防点积爆炸，再拆成 d/2 个 2D 平面做位置旋转，使点积仅依赖相对距离 m - n。',
+          pitfall: '顺序是先 QK-Norm 再 RoPE（RMSNorm 依赖全局模长，放 RoPE 后虽正交等价但工程上统一先 Norm 再旋）；旋转角 θ_i 是固定公式，非随机初始化。'
+        },
+        {
+          name: '5. Logit Soft-Capping（软封顶）',
+          shape: 'Scores: [B, H, N, N]',
+          formula: 'logits ← c · tanh(logits / c)',
+          why: '在 Softmax 门口平滑限制 logits 落入 (-c, c)，防止极端大值引发指数溢出或注意力熵塌缩。',
+          pitfall: '硬截断 clamp 超界导数为 0 会锁死梯度；tanh 处处光滑。但插在 BMM1 与 Softmax 之间会破坏标准 FlashAttention 融合，仅 Gemma 等定制内核模型采用。'
+        },
+        {
+          name: '6. SwiGLU FFN（门控前馈网络）',
+          shape: 'D → 8/3 D → D (3 个矩阵)',
+          formula: 'SwiGLU(x) = (SiLU(xW_1) ⊙ xW_3) W_2',
+          why: '引入逐特征门控分支，同等参数量下验证集 loss 和下游表现稳定优于传统 GELU FFN。',
+          pitfall: '矩阵从 2 个变 3 个，中间维度必须从 4D 缩到 8/3 D ≈ 2.67D（再对齐 64/128 倍数）才能保持 8D² 总参数量不变。'
+        },
+        {
+          name: '7. Output z-loss（输出分区函数正则）',
+          shape: 'Logits: [B, N, V]',
+          formula: 'L = L_CE + λ · (log Σ_i exp(z_i))²',
+          why: 'Softmax 具有平移不变性，输出 logits 容易在训练中整体向上漂移；z-loss 把 log Z 锚定在 0 附近。',
+          pitfall: 'z-loss 惩罚的是整个词表 logits 的整体偏移，不会抑制正确 token 相对错误 token 的区分度。'
+        }
+      ];
+
+      const archList = this.querySelector('#l3-arch-list');
+      const archDetail = this.querySelector('#l3-arch-detail');
+      const renderArch = (idx) => {
+        if (!archList || !archDetail) return;
+        archList.innerHTML = archStages
+          .map((s, i) => `<button type="button" class="arch-node ${i === idx ? 'is-selected' : ''}" data-idx="${i}">${s.name}</button>`)
+          .join('');
+        const item = archStages[idx];
+        archDetail.innerHTML = `
+          <h4>${item.name}</h4>
+          <div class="detail-tag">${item.shape} · ${item.formula}</div>
+          <p><strong>核心动机：</strong>${item.why}</p>
+          <p><strong>易混点：</strong>${item.pitfall}</p>
+        `;
+        archList.querySelectorAll('.arch-node').forEach((btn) => {
+          btn.addEventListener('click', () => renderArch(Number(btn.dataset.idx)));
+        });
+      };
+      renderArch(0);
+
+      // Tab switching
+      this.querySelectorAll('.lab-tab').forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.dataset.tab;
+          this.querySelectorAll('.lab-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
+          this.querySelectorAll('.lab-panel').forEach((p) => p.classList.toggle('is-active', p.dataset.panel === target));
+        });
+      });
+
+      // Tab 2: KV & Arithmetic Intensity Simulator
+      const sB = this.querySelector('#s-b');
+      const sN = this.querySelector('#s-n');
+      const sD = this.querySelector('#s-d');
+      const sH = this.querySelector('#s-h');
+      const sG = this.querySelector('#s-g');
+      const sL = this.querySelector('#s-l');
+
+      const updateKV = () => {
+        const B = Number(sB.value);
+        const N = Number(sN.value);
+        const D = Number(sD.value);
+        const H = Number(sH.value);
+        if (Number(sG.value) > H) sG.value = String(H);
+        sG.max = String(H);
+        const G = Number(sG.value);
+        const L = Number(sL.value);
+
+        this.querySelector('#v-b').textContent = String(B);
+        this.querySelector('#v-n').textContent = String(N);
+        this.querySelector('#v-d').textContent = String(D);
+        this.querySelector('#v-h').textContent = String(H);
+        this.querySelector('#v-g').textContent = String(G);
+        this.querySelector('#v-l').textContent = String(L);
+
+        // BF16 = 2 bytes, K and V = 2 tensors -> 4 * L * B * N * D * (G / H)
+        const kvBytes = 4 * L * B * N * D * (G / H);
+        const kvGB = kvBytes / (1024 ** 3);
+        const kvReadScale = (G / H) * (N / D);
+        const weightReadScale = 1 / B;
+        const ai = 1 / (kvReadScale + weightReadScale);
+        const kvShare = (kvReadScale / (kvReadScale + weightReadScale)) * 100;
+
+        this.querySelector('#l3-kv-kpis').innerHTML = `
+          <div class="kpi-card">
+            <div class="kpi-label">静态 KV Cache 显存 (BF16)</div>
+            <div class="kpi-val">${kvGB.toFixed(2)} GB</div>
+            <div class="kpi-sub">缩减倍率: ${(H / G).toFixed(1)}× (G/H = ${G}/${H})</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">KV 带宽项 (G/H)·(N/D)</div>
+            <div class="kpi-val">${kvReadScale.toFixed(3)}</div>
+            <div class="kpi-sub">累计读量 Θ((G/H)·B·N²·D)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">权重重读项 1/B</div>
+            <div class="kpi-val">${weightReadScale.toFixed(3)}</div>
+            <div class="kpi-sub">每步重读权重累计 Θ(N·D²)</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Decode 算术强度 (AI)</div>
+            <div class="kpi-val">${ai.toFixed(2)}</div>
+            <div class="kpi-sub">${ai < 50 ? '严重 Memory-Bound' : '带宽压力显著缓解'}</div>
+          </div>
+        `;
+
+        this.querySelector('#l3-kv-bars').innerHTML = `
+          <div><strong>Decode 访存瓶颈构成</strong>（KV Cache 搬运占 <strong>${kvShare.toFixed(1)}%</strong> vs. 权重重读占 <strong>${(100 - kvShare).toFixed(1)}%</strong>）</div>
+          <div class="bar-track">
+            <div style="width:${kvShare.toFixed(1)}%; background:#2563eb;" title="KV Cache Read"></div>
+            <div style="width:${(100 - kvShare).toFixed(1)}%; background:#ea580c;" title="Weight Re-read"></div>
+          </div>
+          <div class="kpi-sub">蓝色 = KV Cache 平方级重读 (G/H)·(N/D)；橙色 = 投影权重每步重读 (1/B)。</div>
+        `;
+      };
+
+      [sB, sN, sD, sH, sG, sL].forEach((el) => el.addEventListener('input', updateKV));
+      this.querySelectorAll('.preset-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const p = btn.dataset.preset;
+          if (p === 'llama8b') { sB.value = '8'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
+          if (p === 'longctx') { sB.value = '4'; sN.value = '32768'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
+          if (p === 'highbatch') { sB.value = '64'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
+          if (p === 'mha') { sB.value = '8'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '32'; sL.value = '32'; }
+          updateKV();
+        });
+      });
+      updateKV();
+
+      // Tab 3: Stability Sandbox
+      const sScale = this.querySelector('#s-scale');
+      const sCap = this.querySelector('#s-cap');
+      const sShift = this.querySelector('#s-shift');
+      const updateStab = () => {
+        const scale = Number(sScale.value);
+        const c = Number(sCap.value);
+        const shift = Number(sShift.value);
+        this.querySelector('#v-scale').textContent = String(scale);
+        this.querySelector('#v-cap').textContent = String(c);
+        this.querySelector('#v-shift').textContent = String(shift);
+
+        const base = [1.0, 0.7, 0.2, -0.3, -0.8].map((v) => v * scale + shift);
+        const capped = base.map((v) => c * Math.tanh(v / c));
+        const softmax = (arr) => {
+          const m = Math.max(...arr);
+          const exps = arr.map((v) => Math.exp(v - m));
+          const sum = exps.reduce((a, b) => a + b, 0);
+          return exps.map((e) => e / sum);
+        };
+        const pRaw = softmax(base);
+        const pCap = softmax(capped);
+        const logZ = Math.log(base.reduce((acc, v) => acc + Math.exp(Math.min(v, 80)), 0));
+        const zLossPenalty = 1e-4 * logZ * logZ;
+
+        this.querySelector('#l3-stab-out').innerHTML = `
+          <div class="detail-box">
+            <h4>Attention Softmax 概率分布对比</h4>
+            <p><strong>无保护最大概率：</strong>${(pRaw[0] * 100).toFixed(2)}% ${pRaw[0] > 0.999 ? '（注意力熵塌缩，梯度趋近 0）' : '（分布正常）'}</p>
+            <p><strong>Soft-capping (c=${c}) 最大概率：</strong>${(pCap[0] * 100).toFixed(2)}%</p>
+            <p class="kpi-sub">Raw logits: [${base.map((v) => v.toFixed(1)).join(', ')}]<br/>Capped: [${capped.map((v) => v.toFixed(1)).join(', ')}]</p>
+          </div>
+          <div class="detail-box">
+            <h4>输出层 z-loss 监控（整体漂移 Δ = ${shift}）</h4>
+            <p><strong>log Z ≈</strong> ${logZ.toFixed(2)} &nbsp;|&nbsp; <strong>z-loss 惩罚项 (1e-4·log²Z)：</strong>${zLossPenalty.toFixed(4)}</p>
+            <p class="kpi-sub">即使 Softmax 概率对整体加 Δ 完全不变，漂移过大的 logits 仍会触发 FP16/BF16 溢出风险，z-loss 负责把 log Z 拽回 0。</p>
+          </div>
+        `;
+      };
+      [sScale, sCap, sShift].forEach((el) => el.addEventListener('input', updateStab));
+      updateStab();
+
+      // Tab 4: Sparse Mask Matrix (12x12)
+      const maskGrid = this.querySelector('#l3-mask-grid');
+      const maskInfo = this.querySelector('#l3-mask-info');
+      const renderMask = (mode) => {
+        if (!maskGrid || !maskInfo) return;
+        const N = 12;
+        const W = 4;
+        const block = 4;
+        let active = 0;
+        const totalCausal = (N * (N + 1)) / 2;
+        const cells = [];
+
+        for (let i = 0; i < N; i++) {
+          for (let j = 0; j < N; j++) {
+            let cls = 'mask-cell';
+            if (j <= i) {
+              if (mode === 'full') {
+                cls += ' is-on';
+                active++;
+              } else if (mode === 'window') {
+                if (i - j < W) { cls += ' is-on'; active++; }
+              } else if (mode === 'strided') {
+                if (i - j < 3) { cls += ' is-on'; active++; }
+                else if ((i - j) % 4 === 0) { cls += ' is-jump'; active++; }
+              } else if (mode === 'block') {
+                if (Math.floor(i / block) === Math.floor(j / block)) { cls += ' is-on'; active++; }
+                else if ((j + 1) % block === 0) { cls += ' is-jump'; active++; }
+              } else if (mode === 'alt') {
+                if (i - j < W) { cls += ' is-on'; active++; }
+                else if (i % 4 === 3) { cls += ' is-jump'; active++; }
+              }
+            }
+            cells.push(`<div class="${cls}" title="q=${i}, k=${j}"></div>`);
+          }
+        }
+        maskGrid.innerHTML = cells.join('');
+
+        const meta = {
+          full: ['Full Causal Attention（全量因果掩码）', '每个 token 关注全部历史位置 [0..t]，计算与 KV 缓存均随 N 平方/线性膨胀，长上下文下最吃显存。'],
+          window: ['Sliding Window Attention（局部滑动窗口 W=4）', '每个 token 仅回看最近 W 个词（深蓝斜带），单层 KV Cache 封顶在 O(B·W·D)，但单层无法直接跨窗口检索。'],
+          strided: ['Strided Sparse（步长稀疏 · Child et al. 2019）', '深蓝为局部滑动窗口，浅蓝为每隔固定步长的跨步跳连。理论视野覆盖全局，但非规则访存难在现代 GPU 上高效融合。'],
+          block: ['Fixed Block + Summary（分块固定稀疏）', '深蓝为块内局部三角，浅蓝竖条为每个块的末尾“摘要站”。概念清晰，但固定分块容易割裂跨块语义。'],
+          alt: ['现代主流：3:1 交替层（Gemma 2/3, Llama 4, GPT-OSS）', '每 4 层中有 3 层用纯 Sliding Window 把 KV 封顶在 W，第 4 层（图中浅蓝行示意）用 Full Attention 打通全局，兼顾硬件友好与长距检索。']
+        };
+        const ratio = ((active / totalCausal) * 100).toFixed(1);
+        maskInfo.innerHTML = `
+          <h4>${meta[mode][0]}</h4>
+          <div class="detail-tag">当前 12×12 活跃因果连接占比：${ratio}% (${active}/${totalCausal})</div>
+          <p>${meta[mode][1]}</p>
+        `;
+      };
+
+      this.querySelectorAll('.mask-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.querySelectorAll('.mask-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+          renderMask(btn.dataset.mode);
+        });
+      });
+      renderMask('full');
+    }
+  }
+  if (!customElements.get('lecture03-lab')) {
+    customElements.define('lecture03-lab', Lecture03Lab);
+  }
+</script>
