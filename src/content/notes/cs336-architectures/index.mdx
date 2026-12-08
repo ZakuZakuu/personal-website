@@ -37,11 +37,12 @@ import gqaAndSlidingWindow from './gqa-and-sliding-window.svg';
 | [SwiGLU](#swiglu) | $\text{SwiGLU}(x) = (\text{SiLU}(xW_1) \odot xW_3)W_2$ | 多了一个门控矩阵，隐藏层维度从 $4d$ 缩到 $\frac{8}{3}d$ 对齐参数量 |
 | [Parallel Layers](#parallel-layers) | $x_{l+1} = x_l + \text{Attn}(\text{Norm}(x_l)) + \text{MLP}(\text{Norm}(x_l))$ | PaLM 曾用来提吞吐，但有效深度减半，主流模型已回退到串行 |
 | [RoPE](#rope) | 将 $d$ 维拆成 $d/2$ 组 2D 平面，按 $m\theta_i$ 旋转 | 作用在每层 Attention 的 $Q$、$K$ 上，内积只依赖相对位置 $m - n$ |
-| [超参数与正则化](#hyperparams) | $d_{\text{ff}} \approx \frac{8}{3}d$、Vocab 100k–250k、关 Dropout、留 Weight Decay | 宽深比稳在 64–128；单 epoch 不怕过拟合，WD 辅助优化收敛 |
-| [训练稳定性](#stability) | **z-loss** + **QK-Norm** + **Logit Soft-capping** | 分别在输出层、$QK^\top$ 上游与 Softmax 门口防止 logits 爆炸 |
-| [推理访存账](#decode-memory) | $\text{Mem}_{\text{decode}} = BN^2D + ND^2$，$\text{AI} = \left(\frac{N}{D} + \frac{1}{B}\right)^{-1}$ | 每吐 1 词重读一遍权重（$ND^2$）并扫一遍历史 KV（$BN^2D$） |
-| [GQA / MQA](#gqa-mqa) | 保留 $H$ 个 $Q$ 头，将 $W_K, W_V$ 输出维度砍成 $G \cdot k$ | 直接把 $\frac{N}{D}$ 砍掉 $H/G$ 倍；间接腾显存开大 $B$ 摊薄 $\frac{1}{B}$ |
-| [长上下文注意力](#long-context) | **Sliding Window + Full Attention 交替层** | 大部分层将 KV 封顶在窗口 $W$，每隔几层用全量注意力打通全局 |
+| [超参数与正则化](#超参数与正则化) | $d_{\text{ff}} \approx \frac{8}{3}d$、Vocab 100k–250k、关 Dropout、留 Weight Decay | 宽深比稳在 64–128；单 epoch 不怕过拟合，WD 辅助优化收敛 |
+| [训练稳定性](#训练稳定性) | **z-loss** + **QK-Norm** + **Logit Soft-capping** | 分别在输出层、$QK^\top$ 上游与 Softmax 门口防止 logits 爆炸 |
+| [FlashAttention](#flashattention) | Tiling + Online Softmax + 反向重算 | 数学严格等价，显存 $O(N^2) \to O(N)$，大幅削减 HBM 读写 |
+| [推理访存账](#推理访存账) | $\text{Mem}_{\text{decode}} = BN^2D + ND^2$，$\text{AI} = \left(\frac{N}{D} + \frac{1}{B}\right)^{-1}$ | 每吐 1 词重读一遍权重（$ND^2$）并扫一遍历史 KV（$BN^2D$） |
+| [GQA 与 MQA](#gqa-与-mqa) | 保留 $H$ 个 $Q$ 头，将 $W_K, W_V$ 输出维度砍成 $G \cdot k$ | 直接把 $\frac{N}{D}$ 砍掉 $H/G$ 倍；间接腾显存开大 $B$ 摊薄 $\frac{1}{B}$ |
+| [稀疏与长上下文注意力](#稀疏与长上下文注意力) | **Sliding Window + Full Attention 交替层** | 大部分层将 KV 封顶在窗口 $W$，每隔几层用全量注意力打通全局 |
 
 ## Pre-Norm
 
@@ -150,7 +151,7 @@ $$
 2. **不是随机初始化，也不是可训练参数**。旋转角由位置索引 $m$ 和固定频率公式 $\theta_i$ 直接算出来；位置 $m = 0$ 时旋转角为 $0$（相当于不旋转），往后随 $m$ 线性累加。一般也不放开让梯度去改 $\theta_i$，避免破坏相对位置平移不变性。
 3. **工程上不会真的构造一个 $d \times d$ 的大矩阵做乘法**。虽然数学上是块对角矩阵，但 PyTorch 里直接把最后一维拆成两两一组，用预先算好的 `cos`、`sin` 做逐元素乘加（`x * cos + rotate_half(x) * sin`），显存和速度都划算得多。
 
-## 超参数与正则化 {#hyperparams}
+## 超参数与正则化
 
 **现代大模型的超参数早已收敛到一套极窄的经验甜点区，且在大规模单 epoch 预训练下，正则化策略与传统深度学习相反：关掉 Dropout，保留 Weight Decay。**
 
@@ -162,9 +163,9 @@ $$
   * **关闭 Dropout（`dropout = 0`）**：大规模预训练语料通常只看 **1 个 epoch**，几乎不存在反复背同一条样本的传统过拟合，关掉 Dropout 反而收敛更快、loss 更低。
   * **保留 Weight Decay（常用 `0.1`）**：它在这里的核心作用不是防过拟合，而是配合 Cosine LR 调度，在训练中后期抑制权重范数无限制膨胀、帮助优化器稳定收敛到更平坦的极小值。
 
-## 训练稳定性：z-loss、QK-Norm 与 Soft-capping {#stability}
+## 训练稳定性
 
-**大模型训到一半突然出现 Loss Spike，头号元凶往往是 Attention 或输出层里送进 Softmax 的 logits 数值飙炸；三类稳定性技巧本质上是在流水线的不同关卡“限流”。**
+**大模型训到一半突然出现 Loss Spike，头号元凶往往是 Attention 或输出层里送进 Softmax 的 logits 数值飙炸；z-loss、QK-Norm 与 Logit Soft-capping 本质上是在流水线的不同关卡“限流”。**
 
 <MediaFigure
   src={stabilityMechanisms}
@@ -189,7 +190,7 @@ $$
 * **极端区间不杀梯度**：`clamp` 一旦超界，导数瞬间变成 **0**，参数会被彻底锁死在边界外；而 $\tanh$ 处处光滑，斜率始终 $> 0$，既挡住了指数溢出，又保留了把异常权重拉回正常区间的梯度。
 * **为什么只有 Gemma 等少数模型用 Soft-capping？** 一方面它会压低极端置信度、在受控对比中出现轻微掉点（效果不如 QK-Norm）；另一方面它硬插在 $QK^\top$ 和 $\text{Softmax}$ 中间，破坏了标准 FlashAttention 的片上融合，必须魔改底层 CUDA/Triton 内核才能跑快。
 
-## 番外：FlashAttention 极简心智模型 {#flashattention}
+## FlashAttention
 
 **FlashAttention 不是近似注意力，它的数学结果与标准 Attention 严格等价；它通过“以算换存”的 IO 感知算法，把显存占用从 $O(N^2)$ 压到 $O(N)$，真实运行快出 2–4 倍。**
 
@@ -199,7 +200,7 @@ $$
 2. **Online Softmax（在线更新）**：边扫新块边动态维护局部最大值 $m$ 和归一化分母 $l$；遇到更大的最大值就用缩放因子 $e^{m_{\text{old}} - m_{\text{new}}}$ 实时修正此前累计的结果，扫完所有块后与全局 Softmax 分毫不差。
 3. **Recomputation（反向重算）**：前向传播只保存 $O(N)$ 大小的统计量 $(m, l)$，反向传播时在 SRAM 里临时重算 $P$——多花一点便宜的 FLOPs，省掉海量昂贵的 HBM 读写。
 
-## 推理访存账：Prefill vs. Decode {#decode-memory}
+## 推理访存账
 
 **训练/Prefill 是 Compute-bound，但自回归推理的 Decode 阶段哪怕用了 KV Cache，依然是极端的 Memory-bandwidth-bound——症结在于“每吐 1 个词都要重读整套权重 + 扫一遍截至当前的所有历史 KV Cache”。**
 
@@ -246,7 +247,7 @@ $$
 4. **KV Cache 的“静态显存占用” vs. “累计读带宽”**：显存里静静躺着的 KV Cache（由前 $N-1$ 个 **token** 乘以 $W_K, W_V$ 算出的 $K_i, V_i$ 拼成，加上当前新词共 $N$ 个）静态体积只有线性级 **$BND$**；公式里多出来的平方（$BN^2D$），完全是 $N$ 步自回归每步重读累加出来的。
 5. **推理服务里的 Batch Size $B$ 是什么？** 是同一时刻把多个用户的 Prompt 上下文“拼车”打包进 GPU 并行算。因为每个用户回复长度不一，现代推理引擎（vLLM、SGLang 等）采用 **Continuous Batching**，在单 token 步级别动态让吐出结束符的用户下车、新用户上车，尽可能拉大 $B$ 来摊薄 $\frac{1}{B}$。
 
-## GQA 与 MQA：矩阵维度与共享权衡 {#gqa-mqa}
+## GQA 与 MQA
 
 **GQA（Grouped-Query Attention）通过保持 $Q$ 头数不变、将 $K/V$ 头数缩减为 $G$ 组，直接把 Decode 访存账里最无解的 $\frac{N}{D}$ 项砍掉 $H/G$ 倍，在几乎不掉点的前提下拿到接近 MQA 的推理吞吐。**
 
@@ -275,7 +276,7 @@ self.wo = nn.Linear(8 * 64, 512, bias=False)  # [512, 512] 保持不变
 * **逻辑复制 vs. 显存零复制**：写普通 PyTorch 代码时确实会用 `repeat_interleave` 把 $G$ 组 KV 逻辑扩展成 $H$ 份去算 `BMM`；但推理引擎在 HBM 显存里**实打实只存 $G$ 份**，由融合算子搬进 SRAM 后让同组多个 $Q$ 头就地复用，否则显存和带宽一分钱都没省下来。
 * **GQA 能不能解决每步重读权重（$ND^2$）的问题？** **不能直接解决，但能“间接救场”。** GQA 直接砍掉的是 KV Cache 搬运（使 Decode 算术强度变为 $\left(\frac{G}{H}\frac{N}{D} + \frac{1}{B}\right)^{-1}$）；它顺带把每个用户的 KV Cache 显存砍小 4–8 倍后，同一张卡就能塞进更多并发用户（拉大 $B$），间接把 $\frac{1}{B}$ 也压下去了。至于正面硬刚 $ND^2$ 的三板斧，则是 **Continuous Batching（拉大 $B$）、权重量化（FP8/INT4 砍字节数）、投机采样（Speculative Decoding，读 1 次权重并行验多词）**。
 
-## 稀疏与长上下文注意力 {#long-context}
+## 稀疏与长上下文注意力
 
 **面对 128K–1M 超长上下文，现代大模型放弃了早期复杂的固定稀疏图案，收敛到“大部分层用 Sliding Window 把 KV Cache 封顶在窗口 $W$ + 隔几层插 1 层 Full Attention 打通全局”的极简交替架构。**
 
@@ -286,7 +287,7 @@ self.wo = nn.Linear(8 * 64, 512, bias=False)  # [512, 512] 保持不变
   3. **动态块级稀疏**：如 DeepSeek NSA、Kimi MoBA，按 GPU 友好的块做动态检索，只挑与当前 Query 最相关的几个历史块精算。
   4. **混合线性 / 状态空间层**：如 Jamba、MiniMax-01，用 $O(1)$ 固定状态的 Mamba 或线性注意力替换大部分 Softmax Attention，再穿插少量全量层兜底精确检索。
 
-## 交互实验室：架构拆解与推理访存模拟 {#interactive-lab}
+## 交互实验室
 
 下面内嵌了一个交互式实验台，可以直接点击架构组件查看张量形状与易混点、拖动 $B, N, D, H, G, L$ 滑块观察 KV Cache 显存与算术强度变化，或者切换不同稀疏掩码矩阵查看活跃连接比例：
 

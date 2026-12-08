@@ -310,6 +310,8 @@
 </style>
 
 <script>
+  type MaskMode = 'full' | 'window' | 'strided' | 'block' | 'alt';
+
   class Lecture03Lab extends HTMLElement {
     connectedCallback() {
       const archStages = [
@@ -328,7 +330,7 @@
           pitfall: '省下来的不是 FLOPs（归一化 FLOPs 占比极小），而是显存带宽和 kernel 启动延迟。'
         },
         {
-          name: '3. GQA / MQA（分组查询注意力）',
+          name: '3. GQA / MQA 分组查询注意力',
           shape: 'W_Q: [D, H·k] | W_K, W_V: [D, G·k]',
           formula: 'KV Cache 体积与带宽按 G / H 比例缩放',
           why: '保留 H 个 Query 头，将 K/V 缩减为 G 组共享，直接砍掉 Decode 访存账里最无解的 N/D 项。',
@@ -364,44 +366,49 @@
         }
       ];
 
-      const archList = this.querySelector('#l3-arch-list');
-      const archDetail = this.querySelector('#l3-arch-detail');
-      const renderArch = (idx) => {
+      const setText = (selector: string, text: string) => {
+        const el = this.querySelector<HTMLElement>(selector);
+        if (el) el.textContent = text;
+      };
+
+      const archList = this.querySelector<HTMLElement>('#l3-arch-list');
+      const archDetail = this.querySelector<HTMLElement>('#l3-arch-detail');
+      const renderArch = (idx: number) => {
         if (!archList || !archDetail) return;
         archList.innerHTML = archStages
           .map((s, i) => `<button type="button" class="arch-node ${i === idx ? 'is-selected' : ''}" data-idx="${i}">${s.name}</button>`)
           .join('');
-        const item = archStages[idx];
+        const item = archStages[idx] ?? archStages[0];
         archDetail.innerHTML = `
           <h4>${item.name}</h4>
           <div class="detail-tag">${item.shape} · ${item.formula}</div>
           <p><strong>核心动机：</strong>${item.why}</p>
           <p><strong>易混点：</strong>${item.pitfall}</p>
         `;
-        archList.querySelectorAll('.arch-node').forEach((btn) => {
-          btn.addEventListener('click', () => renderArch(Number(btn.dataset.idx)));
+        archList.querySelectorAll<HTMLButtonElement>('.arch-node').forEach((btn) => {
+          btn.addEventListener('click', () => renderArch(Number(btn.dataset.idx ?? '0')));
         });
       };
       renderArch(0);
 
-      // Tab switching
-      this.querySelectorAll('.lab-tab').forEach((tab) => {
+      this.querySelectorAll<HTMLButtonElement>('.lab-tab').forEach((tab) => {
         tab.addEventListener('click', () => {
           const target = tab.dataset.tab;
-          this.querySelectorAll('.lab-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
-          this.querySelectorAll('.lab-panel').forEach((p) => p.classList.toggle('is-active', p.dataset.panel === target));
+          if (!target) return;
+          this.querySelectorAll<HTMLButtonElement>('.lab-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
+          this.querySelectorAll<HTMLElement>('.lab-panel').forEach((p) => p.classList.toggle('is-active', p.dataset.panel === target));
         });
       });
 
-      // Tab 2: KV & Arithmetic Intensity Simulator
-      const sB = this.querySelector('#s-b');
-      const sN = this.querySelector('#s-n');
-      const sD = this.querySelector('#s-d');
-      const sH = this.querySelector('#s-h');
-      const sG = this.querySelector('#s-g');
-      const sL = this.querySelector('#s-l');
+      const sB = this.querySelector<HTMLInputElement>('#s-b');
+      const sN = this.querySelector<HTMLInputElement>('#s-n');
+      const sD = this.querySelector<HTMLInputElement>('#s-d');
+      const sH = this.querySelector<HTMLInputElement>('#s-h');
+      const sG = this.querySelector<HTMLInputElement>('#s-g');
+      const sL = this.querySelector<HTMLInputElement>('#s-l');
 
       const updateKV = () => {
+        if (!sB || !sN || !sD || !sH || !sG || !sL) return;
         const B = Number(sB.value);
         const N = Number(sN.value);
         const D = Number(sD.value);
@@ -411,14 +418,13 @@
         const G = Number(sG.value);
         const L = Number(sL.value);
 
-        this.querySelector('#v-b').textContent = String(B);
-        this.querySelector('#v-n').textContent = String(N);
-        this.querySelector('#v-d').textContent = String(D);
-        this.querySelector('#v-h').textContent = String(H);
-        this.querySelector('#v-g').textContent = String(G);
-        this.querySelector('#v-l').textContent = String(L);
+        setText('#v-b', String(B));
+        setText('#v-n', String(N));
+        setText('#v-d', String(D));
+        setText('#v-h', String(H));
+        setText('#v-g', String(G));
+        setText('#v-l', String(L));
 
-        // BF16 = 2 bytes, K and V = 2 tensors -> 4 * L * B * N * D * (G / H)
         const kvBytes = 4 * L * B * N * D * (G / H);
         const kvGB = kvBytes / (1024 ** 3);
         const kvReadScale = (G / H) * (N / D);
@@ -426,67 +432,79 @@
         const ai = 1 / (kvReadScale + weightReadScale);
         const kvShare = (kvReadScale / (kvReadScale + weightReadScale)) * 100;
 
-        this.querySelector('#l3-kv-kpis').innerHTML = `
-          <div class="kpi-card">
-            <div class="kpi-label">静态 KV Cache 显存 (BF16)</div>
-            <div class="kpi-val">${kvGB.toFixed(2)} GB</div>
-            <div class="kpi-sub">缩减倍率: ${(H / G).toFixed(1)}× (G/H = ${G}/${H})</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">KV 带宽项 (G/H)·(N/D)</div>
-            <div class="kpi-val">${kvReadScale.toFixed(3)}</div>
-            <div class="kpi-sub">累计读量 Θ((G/H)·B·N²·D)</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">权重重读项 1/B</div>
-            <div class="kpi-val">${weightReadScale.toFixed(3)}</div>
-            <div class="kpi-sub">每步重读权重累计 Θ(N·D²)</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Decode 算术强度 (AI)</div>
-            <div class="kpi-val">${ai.toFixed(2)}</div>
-            <div class="kpi-sub">${ai < 50 ? '严重 Memory-Bound' : '带宽压力显著缓解'}</div>
-          </div>
-        `;
+        const kpisEl = this.querySelector<HTMLElement>('#l3-kv-kpis');
+        if (kpisEl) {
+          kpisEl.innerHTML = `
+            <div class="kpi-card">
+              <div class="kpi-label">静态 KV Cache 显存 (BF16)</div>
+              <div class="kpi-val">${kvGB.toFixed(2)} GB</div>
+              <div class="kpi-sub">缩减倍率: ${(H / G).toFixed(1)}× (G/H = ${G}/${H})</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">KV 带宽项 (G/H)·(N/D)</div>
+              <div class="kpi-val">${kvReadScale.toFixed(3)}</div>
+              <div class="kpi-sub">累计读量 Θ((G/H)·B·N²·D)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">权重重读项 1/B</div>
+              <div class="kpi-val">${weightReadScale.toFixed(3)}</div>
+              <div class="kpi-sub">每步重读权重累计 Θ(N·D²)</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Decode 算术强度 (AI)</div>
+              <div class="kpi-val">${ai.toFixed(2)}</div>
+              <div class="kpi-sub">${ai < 50 ? '严重 Memory-Bound' : '带宽压力显著缓解'}</div>
+            </div>
+          `;
+        }
 
-        this.querySelector('#l3-kv-bars').innerHTML = `
-          <div><strong>Decode 访存瓶颈构成</strong>（KV Cache 搬运占 <strong>${kvShare.toFixed(1)}%</strong> vs. 权重重读占 <strong>${(100 - kvShare).toFixed(1)}%</strong>）</div>
-          <div class="bar-track">
-            <div style="width:${kvShare.toFixed(1)}%; background:#2563eb;" title="KV Cache Read"></div>
-            <div style="width:${(100 - kvShare).toFixed(1)}%; background:#ea580c;" title="Weight Re-read"></div>
-          </div>
-          <div class="kpi-sub">蓝色 = KV Cache 平方级重读 (G/H)·(N/D)；橙色 = 投影权重每步重读 (1/B)。</div>
-        `;
+        const barsEl = this.querySelector<HTMLElement>('#l3-kv-bars');
+        if (barsEl) {
+          barsEl.innerHTML = `
+            <div><strong>Decode 访存瓶颈构成</strong>（KV Cache 搬运占 <strong>${kvShare.toFixed(1)}%</strong> vs. 权重重读占 <strong>${(100 - kvShare).toFixed(1)}%</strong>）</div>
+            <div class="bar-track">
+              <div style="width:${kvShare.toFixed(1)}%; background:#2563eb;" title="KV Cache Read"></div>
+              <div style="width:${(100 - kvShare).toFixed(1)}%; background:#ea580c;" title="Weight Re-read"></div>
+            </div>
+            <div class="kpi-sub">蓝色 = KV Cache 平方级重读 (G/H)·(N/D)；橙色 = 投影权重每步重读 (1/B)。</div>
+          `;
+        }
       };
 
-      [sB, sN, sD, sH, sG, sL].forEach((el) => el.addEventListener('input', updateKV));
-      this.querySelectorAll('.preset-btn').forEach((btn) => {
+      const presets: Record<string, [string, string, string, string, string, string]> = {
+        llama8b: ['8', '4096', '4096', '32', '8', '32'],
+        longctx: ['4', '32768', '4096', '32', '8', '32'],
+        highbatch: ['64', '4096', '4096', '32', '8', '32'],
+        mha: ['8', '4096', '4096', '32', '32', '32']
+      };
+
+      [sB, sN, sD, sH, sG, sL].forEach((el) => el?.addEventListener('input', updateKV));
+      this.querySelectorAll<HTMLButtonElement>('.preset-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           const p = btn.dataset.preset;
-          if (p === 'llama8b') { sB.value = '8'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
-          if (p === 'longctx') { sB.value = '4'; sN.value = '32768'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
-          if (p === 'highbatch') { sB.value = '64'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '8'; sL.value = '32'; }
-          if (p === 'mha') { sB.value = '8'; sN.value = '4096'; sD.value = '4096'; sH.value = '32'; sG.value = '32'; sL.value = '32'; }
+          const vals = p ? presets[p] : undefined;
+          if (!vals || !sB || !sN || !sD || !sH || !sG || !sL) return;
+          [sB.value, sN.value, sD.value, sH.value, sG.value, sL.value] = vals;
           updateKV();
         });
       });
       updateKV();
 
-      // Tab 3: Stability Sandbox
-      const sScale = this.querySelector('#s-scale');
-      const sCap = this.querySelector('#s-cap');
-      const sShift = this.querySelector('#s-shift');
+      const sScale = this.querySelector<HTMLInputElement>('#s-scale');
+      const sCap = this.querySelector<HTMLInputElement>('#s-cap');
+      const sShift = this.querySelector<HTMLInputElement>('#s-shift');
       const updateStab = () => {
+        if (!sScale || !sCap || !sShift) return;
         const scale = Number(sScale.value);
         const c = Number(sCap.value);
         const shift = Number(sShift.value);
-        this.querySelector('#v-scale').textContent = String(scale);
-        this.querySelector('#v-cap').textContent = String(c);
-        this.querySelector('#v-shift').textContent = String(shift);
+        setText('#v-scale', String(scale));
+        setText('#v-cap', String(c));
+        setText('#v-shift', String(shift));
 
         const base = [1.0, 0.7, 0.2, -0.3, -0.8].map((v) => v * scale + shift);
         const capped = base.map((v) => c * Math.tanh(v / c));
-        const softmax = (arr) => {
+        const softmax = (arr: number[]) => {
           const m = Math.max(...arr);
           const exps = arr.map((v) => Math.exp(v - m));
           const sum = exps.reduce((a, b) => a + b, 0);
@@ -497,34 +515,36 @@
         const logZ = Math.log(base.reduce((acc, v) => acc + Math.exp(Math.min(v, 80)), 0));
         const zLossPenalty = 1e-4 * logZ * logZ;
 
-        this.querySelector('#l3-stab-out').innerHTML = `
-          <div class="detail-box">
-            <h4>Attention Softmax 概率分布对比</h4>
-            <p><strong>无保护最大概率：</strong>${(pRaw[0] * 100).toFixed(2)}% ${pRaw[0] > 0.999 ? '（注意力熵塌缩，梯度趋近 0）' : '（分布正常）'}</p>
-            <p><strong>Soft-capping (c=${c}) 最大概率：</strong>${(pCap[0] * 100).toFixed(2)}%</p>
-            <p class="kpi-sub">Raw logits: [${base.map((v) => v.toFixed(1)).join(', ')}]<br/>Capped: [${capped.map((v) => v.toFixed(1)).join(', ')}]</p>
-          </div>
-          <div class="detail-box">
-            <h4>输出层 z-loss 监控（整体漂移 Δ = ${shift}）</h4>
-            <p><strong>log Z ≈</strong> ${logZ.toFixed(2)} &nbsp;|&nbsp; <strong>z-loss 惩罚项 (1e-4·log²Z)：</strong>${zLossPenalty.toFixed(4)}</p>
-            <p class="kpi-sub">即使 Softmax 概率对整体加 Δ 完全不变，漂移过大的 logits 仍会触发 FP16/BF16 溢出风险，z-loss 负责把 log Z 拽回 0。</p>
-          </div>
-        `;
+        const stabOut = this.querySelector<HTMLElement>('#l3-stab-out');
+        if (stabOut) {
+          stabOut.innerHTML = `
+            <div class="detail-box">
+              <h4>Attention Softmax 概率分布对比</h4>
+              <p><strong>无保护最大概率：</strong>${(pRaw[0] * 100).toFixed(2)}% ${pRaw[0] > 0.999 ? '（注意力熵塌缩，梯度趋近 0）' : '（分布正常）'}</p>
+              <p><strong>Soft-capping (c=${c}) 最大概率：</strong>${(pCap[0] * 100).toFixed(2)}%</p>
+              <p class="kpi-sub">Raw logits: [${base.map((v) => v.toFixed(1)).join(', ')}]<br/>Capped: [${capped.map((v) => v.toFixed(1)).join(', ')}]</p>
+            </div>
+            <div class="detail-box">
+              <h4>输出层 z-loss 监控（整体漂移 Δ = ${shift}）</h4>
+              <p><strong>log Z ≈</strong> ${logZ.toFixed(2)} &nbsp;|&nbsp; <strong>z-loss 惩罚项 (1e-4·log²Z)：</strong>${zLossPenalty.toFixed(4)}</p>
+              <p class="kpi-sub">即使 Softmax 概率对整体加 Δ 完全不变，漂移过大的 logits 仍会触发 FP16/BF16 溢出风险，z-loss 负责把 log Z 拽回 0。</p>
+            </div>
+          `;
+        }
       };
-      [sScale, sCap, sShift].forEach((el) => el.addEventListener('input', updateStab));
+      [sScale, sCap, sShift].forEach((el) => el?.addEventListener('input', updateStab));
       updateStab();
 
-      // Tab 4: Sparse Mask Matrix (12x12)
-      const maskGrid = this.querySelector('#l3-mask-grid');
-      const maskInfo = this.querySelector('#l3-mask-info');
-      const renderMask = (mode) => {
+      const maskGrid = this.querySelector<HTMLElement>('#l3-mask-grid');
+      const maskInfo = this.querySelector<HTMLElement>('#l3-mask-info');
+      const renderMask = (mode: MaskMode) => {
         if (!maskGrid || !maskInfo) return;
         const N = 12;
         const W = 4;
         const block = 4;
         let active = 0;
         const totalCausal = (N * (N + 1)) / 2;
-        const cells = [];
+        const cells: string[] = [];
 
         for (let i = 0; i < N; i++) {
           for (let j = 0; j < N; j++) {
@@ -551,7 +571,7 @@
         }
         maskGrid.innerHTML = cells.join('');
 
-        const meta = {
+        const meta: Record<MaskMode, [string, string]> = {
           full: ['Full Causal Attention（全量因果掩码）', '每个 token 关注全部历史位置 [0..t]，计算与 KV 缓存均随 N 平方/线性膨胀，长上下文下最吃显存。'],
           window: ['Sliding Window Attention（局部滑动窗口 W=4）', '每个 token 仅回看最近 W 个词（深蓝斜带），单层 KV Cache 封顶在 O(B·W·D)，但单层无法直接跨窗口检索。'],
           strided: ['Strided Sparse（步长稀疏 · Child et al. 2019）', '深蓝为局部滑动窗口，浅蓝为每隔固定步长的跨步跳连。理论视野覆盖全局，但非规则访存难在现代 GPU 上高效融合。'],
@@ -566,10 +586,11 @@
         `;
       };
 
-      this.querySelectorAll('.mask-btn').forEach((btn) => {
+      this.querySelectorAll<HTMLButtonElement>('.mask-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          this.querySelectorAll('.mask-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
-          renderMask(btn.dataset.mode);
+          this.querySelectorAll<HTMLButtonElement>('.mask-btn').forEach((b) => b.classList.toggle('is-active', b === btn));
+          const mode = (btn.dataset.mode as MaskMode | undefined) ?? 'full';
+          renderMask(mode);
         });
       });
       renderMask('full');
