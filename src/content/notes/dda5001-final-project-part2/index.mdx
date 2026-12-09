@@ -1,0 +1,172 @@
+---
+title: 'DDA5001 Final Project Part II：从交叉熵到 On-Policy Distillation'
+description: 从预训练交叉熵出发，梳理 Off-Policy SFT、On-Policy Distillation（OPD）与 RLVR 的边界，结合 TRL/LoRA 源码、CS336 显存账本与 500 题实验结果复盘。
+date: 2026-12-09
+tags: [DDA5001, machine-learning, post-training, distillation, LoRA]
+course: DDA5001
+related: [dda5001-final-project-part1, cs336-resource-accounting, cs336-architectures]
+---
+
+import MediaFigure from '../../../components/MediaFigure.astro';
+import KlDivergenceLab from './KlDivergenceLab.astro';
+import OpdLoraLab from './OpdLoraLab.astro';
+import sftVsOpdFlow from './sft-vs-opd-flow.svg';
+import mathLevelResults from './math-level-results.svg';
+
+[Part I](/writing/dda5001-final-project-part1/) 从随机权重预训练了一个字符级 GPT，我也刚学完 CS336 前四讲的 Transformer 结构与显存账本，对底层优化算是有点底了，但到了 Part II 做**后训练（Post-Training）**，尤其是今年讨论还比较多的 **OPD（On-Policy Distillation）**，一开始很多地方都是模糊的：它和去年热门的 RLVR（PPO/GRPO）差在哪里？训练时老师模型到底有没有在做推理？为什么把教师分布减掉熵就变成 KL 散度？LoRA 反向传播又是怎么穿过冻结权重的？
+
+这次实验本身是由 Codex 在学校 A100 集群上跑完（原作业 `20492` 在最后一步超时后由 `20516` 断点续跑），代码 TODO 只有分析脚本里的两块，我自己动手写完并通过检查后，把整个理论脉络、代码实现和实验数据顺了一遍。下面先放一张速查卡方便以后翻看，正文按我当时从疑惑到打通的顺序展开。
+
+## 速查
+
+### 公式卡
+
+| 要算什么                                    | 公式                                                                                       | 备注                                                  |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| [SFT 脉冲交叉熵](#交叉熵与-kl-散度)         | $\mathcal{L}_{\text{SFT}} = \frac{1}{T}\sum_{t=1}^T -\log p_\theta(y_t \mid x, y_{1:t-1})$ | 只保留 label 为 1 的目标词；`y` 来自离线教师文本      |
+| [OPD 软标签 KL](#交叉熵与-kl-散度)          | $D_{\mathrm{KL}}(q_t \parallel p_t) = H(q_t, p_t) - H(q_t)$                                | 教师冻结，$H(q_t)$ 为常数，只为把最优下界归零         |
+| [Forward vs. Reverse KL](#交叉熵与-kl-散度) | $\sum q \log\frac{q}{p}$ vs. $\sum p \log\frac{p}{q}$                                      | 前者 Mode-Covering（防漏分支），后者 Mode-Seeking     |
+| [LoRA 前向与反传](#内外循环与-lora-反传)    | $h = W_0 z + \frac{\alpha}{r} B(Az)$                                                       | $W_0$ 冻结但仍做 $W_0^\top g_h$ 传梯度；初始化 $B=0$  |
+| [微调静态显存](#显存账本与工程实现)         | 冻结主干 $2\Phi$ + 可训练 LoRA $12\sim16\Phi_{\text{LoRA}}$                                | CS336 简化口径 $12$ bytes；含 FP32 master 权重为 $16$ |
+
+### 方法与框架对照
+
+| 维度           | Off-Policy SFT                | On-Policy OPD（本次）                 | On-Policy RLVR（背景对比）                  |
+| -------------- | ----------------------------- | ------------------------------------- | ------------------------------------------- |
+| 回答轨迹来源   | 离线预生成教师文本            | 学生在线 rollout（`lmbda=1.0`）       | 学生在线 rollout                            |
+| 监督信号粒度   | 逐 token（One-hot 硬标签）    | 逐 token（Teacher Top-128 软分布）    | 序列末尾 1-bit 对错奖励                     |
+| 核心框架与环境 | `trl==0.25.1`（`SFTTrainer`） | `trl==1.8.0`（`DistillationTrainer`） | 策略梯度（PPO / GRPO）                      |
+| 限制条件       | 存在暴露偏差（Exposure Bias） | 需要白盒教师且**共享 Tokenizer**      | 黑盒可行，但 Credit Assignment 粗糙、方差大 |
+
+### 实验数据速查
+
+| Checkpoint                | 训练开销（160 题）   | MATH-500 `pass@1 / 2 / 4`    | IFEval `pass@1 / 2 / 4`  | IFEval `pass@4` 迁移（541 题）      |
+| ------------------------- | -------------------- | ---------------------------- | ------------------------ | ----------------------------------- |
+| Original (`Qwen3-1.7B`)   | —                    | 71.45% / 79.37% / 86.00%     | 69.59% / 74.61% / 77.63% | 420 通过 / 121 失败                 |
+| SFT (`64` 步, `batch=8`)  | 166.6 s · 9.08 GiB   | 75.10% / 82.30% / 87.60%     | 68.44% / 73.81% / 77.63% | 保留 406 · 失 14 · 得 14 · 仍败 107 |
+| OPD (`160` 步, `batch=1`) | 6172.8 s · 21.99 GiB | **76.60% / 83.37% / 88.60%** | 67.98% / 73.54% / 77.26% | 保留 404 · 失 16 · 得 14 · 仍败 107 |
+| Teacher (`Qwen3-4B`)      | 冻结参考             | 87.50% / 90.60% / 92.60%     | 83.36% / 85.92% / 87.62% | —                                   |
+
+## 从预训练到后训练
+
+**后训练不是往模型里重新灌入海量知识，而是在学生自己的输出分布上做行为对齐与推理纠偏。**
+
+Pre-training（像 Part I 与 CS336 前几讲）解决的是“语言流畅度与知识存储”，而拿到 Base Model 之后，它并不知道解数学题要逐步推导并把答案放进 `\boxed{}`，也不知道怎么同时满足字数或禁用标点之类的格式约束。如果按“轨迹 $y$ 由谁生成”和“监督信号粒度”两个轴把后训练方法切开，就能看清 OPD 为什么会卡在 SFT 和 RL 中间：
+
+- **Off-Policy SFT** 直接拿老师提前写好的标准解答去背，训练极其高效，但学生只能练习“老师的前缀”；到了测试时一旦自己走出一句稍有不同的步骤，就进入训练从未见过的状态（Exposure Bias）。
+- **On-Policy RL（如去年很火的 GRPO）** 让学生自己采样生成，缓解了分布偏移，但通常只在整段推理结束后给一个 0/1 标量对错信号。一条两千 token 的推导哪怕前一千九百步全对、最后算错一个负号，整条序列都要挨罚，信用分配太粗糙，社区反馈也普遍觉得训练没那么稳。
+- **OPD** 保留了“学生自己在线采样”这一半，把末尾 1-bit 奖励换成了**强教师模型在学生走出的每一步上给出的软概率分布**，既有 on-policy 纠偏，又有逐 token 稠密监督。
+
+## 交叉熵与 KL 散度
+
+**One-hot 交叉熵把教师分布压缩成唯一标签，而 OPD 保留了教师的软概率分布；最小化 Forward KL 在梯度上等价于软交叉熵，只差一个把下界归零的教师熵常数。**
+
+我最开始回忆交叉熵时，脑子里默认的是预训练那套写法：只有一个目标词的 label 是 `1`，其余词全是 `0`，所以只保留 $-\log p_\theta(y_t^*)$ 这一项。顺着这个定义去想，我自然会问：如果现场有教师模型，会不会把教师输出的概率分布 $q_t$ 保留下来再算 $\sum q_t \log p_\theta$？
+
+事实正是如此，这也是 SFT 和 OPD 最本质的分水岭：
+
+- **SFT 是脉冲交叉熵**：在 `schema_sft.py` 里，教师模型只在预处理造数据集时跑过一次，把采样出来的唯一词存进 `data/math-panel.jsonl` 的 `response_ids`。哪怕某一步教师心里觉得 `"Therefore"` 占 0.45、`"Thus"` 占 0.40、`"So"` 占 0.15，存成整数 ID 后软信息全丢了。训练时不加载教师，目标退化成脉冲向量 $\mathbf{1}_{y_t^*}$：
+
+$$
+H(\mathbf{1}_{y_t^*}, p_\theta) = -\sum_{v=1}^{V} \mathbf{1}[v = y_t^*]\log p_\theta(v) = -\log p_\theta(y_t^* \mid x, y_{1:t-1})
+$$
+
+- **OPD 是软标签交叉熵减去教师熵**：如果把教师留在显存里给出候选分布 $q_t$，软交叉熵 $H(q_t, p_\theta) = -\sum q_t(v)\log p_\theta(v)$ 会同时按 `0.45 / 0.40 / 0.15` 给多个合理分支正监督。而 Forward KL 散度写成展开式就是：
+
+$$
+D_{\mathrm{KL}}(q_t \parallel p_\theta) = \sum_{v \in K_t} q_t(v)\log\frac{q_t(v)}{p_\theta(v)} = \underbrace{-\sum_{v \in K_t} q_t(v)\log p_\theta(v)}_{H(q_t,\, p_\theta)} - \underbrace{\left(-\sum_{v \in K_t} q_t(v)\log q_t(v)\right)}_{H(q_t)}
+$$
+
+只要 $q_t$ 对多个词有概率，教师自身的信息熵 $H(q_t)$ 就是一个大于 $0$ 的常数。当学生完美拟合教师（$p_\theta = q_t$）时，软交叉熵会停在 $H(q_t) > 0$；减去 $H(q_t)$ 刚好把最优下界拉回 $0$。而且教师参数冻结，$H(q_t)$ 对 $\theta$ 求导为 $0$，所以**最小化 Forward KL 和最小化软交叉熵的梯度完全一致**。
+
+<KlDivergenceLab />
+
+**易混点**：我一开始猜 **Reverse KL**（$D_{\mathrm{KL}}(p_\theta \parallel q)$）因为减掉了学生自己的熵、且形式上不好写成“拟合固定分布归零”，是不是用来限制学生分布别改太大？这里其实撞上了两个不同的场景：在有固定强教师 $q$ 的蒸馏里，全局最小值依然是 $p_\theta = q$ 归零；真正导致行为不同的是当 1.7B 学生能力有限、**无法完美拟合 4B 教师**时的取舍——Forward KL 由老师 $q$ 加权，漏掉老师看好的分支会直接爆炸，叫 **Mode-Covering**（分布偏宽，保住 `pass@4`）；Reverse KL 由学生 $p_\theta$ 加权，漏掉一个分支不扣分但踩进老师给低分的区域会爆炸，叫 **Mode-Seeking**（只贴紧老师最尖的峰）。而我猜的“限制分布别变太大”，对应的是 PPO/GRPO 里的 KL 正则项 $D_{\mathrm{KL}}(\pi_\theta \parallel \pi_{\text{ref}})$——那里另一端不是更强的教师，而是微调前的初始模型 $\pi_{\text{ref}}$。
+
+## 教师前向与局部截断
+
+**OPD 必须把教师模型加载进显存，但教师只对学生写完的序列跑一次并行前向打分，从不自己逐字解码；计算时只截取教师 Top-128 候选词并要求师生共享同一套词表。**
+
+<MediaFigure
+  src={sftVsOpdFlow}
+  alt="Off-Policy SFT 与 On-Policy OPD 的数据流对比图。左侧 SFT 直接读取离线教师文本做单模型并行前向与 One-hot 交叉熵；右侧 OPD 先由学生在线 rollout 完整序列，再并行送入教师 Top-128 与学生前向计算 Forward KL 并更新 LoRA。"
+  caption="SFT 与 OPD 数据流对比。关键区别在于 OPD 中教师模型只做并行前向打分，不负责生成文本。"
+/>
+
+在看 `schema_opd.py` 之前，我其实有点分不清训练时到底谁在做推理：
+
+1. **只有 Student 在做自回归 `generate`**。在 `lmbda=1.0` 的默认配置下，喂进数据集的 `examples` 只有题目 `messages`，没有参考答案。Student 按 `temperature=1.0, top_p=0.8, top_k=20` 自己吐出完整回答 $y = (y_1, \dots, y_T)$。
+2. **Teacher 的“参考答案”是一次并行前向算出来的 Top-128 分布**。代码把 `prompt + student_rollout` 拼成完整序列送进冻结的 `Qwen3-4B`（代码里特意给 `teacher` 挂了 `register_forward_pre_hook` 把真正送进老师打分的序列存进 `opd/rollouts.jsonl`）。利用 Causal Mask，一次前向就能在学生回答的每个位置 $t$ 给出下一词分布。哪怕学生前一步刚算错写成了 `" = 48 remainder 0"`，老师紧跟着在下一个位置依然能给 `"Wait"` 或 `"?"` 分配高概率——学生就能慢慢学出自我反问纠偏的习惯。
+3. **Top-128 截断怎么处理剩下 $V-128$ 个词？** 设置 `loss_top_k=128, loss_add_tail=False` 后，不是在十万级全词表算完再置零，而是直接拿出老师 logits 最高的 128 个词索引 $K_t$，从双方 logits 里各自取这 128 维单独做局部 softmax。剩下的 $V-128$ 个词在本次归一化、损失和梯度回传中都不参与计算。因为 Qwen3 词表非常大，这样做能把 logits 缓存和激活显存压低上千倍。
+
+**易混点**：Token-level 对齐有个很硬的前提——**师生必须共享同一套 Tokenizer 和词表**（`schema_opd.py` 里只加载了一套学生 tokenizer 传给 `DistillationTrainer`）。如果切词方式或 token ID 对不上，位置和候选集全都会错位。这也解释了为什么在开源圈 OPD 常见于同家族 Big-to-Small（如 Qwen3-4B → 1.7B）或同模型 Self-Distillation；如果是跨家族、或者只能拿到文本和最终正误信号的闭源前沿模型，离线拒绝采样 + 脉冲式 SFT 或黑盒 RLVR 依然有不可替代的价值。
+
+## 内外循环与 LoRA 反传
+
+**尽管 Forward KL 对回答位置 $t=1\dots T$ 求和，反向传播时并不是逐位置循环更新，而是对整条序列聚合成一个标量后只调用一次 `backward()`；LoRA 通过冻结 $W_0$ 省去权重梯度，但仍依赖 $W_0^\top$ 回传激活梯度。**
+
+<OpdLoraLab />
+
+理清“内外循环”之后，代码的计算图其实很干净：
+
+- **内层循环只发生在 Student Rollout 阶段**：生成 $y_1 \dots y_T$ 是串行自回归解码，不算梯度。
+- **前向与反向没有逐词循环**：整条序列 `x + y` 分别过一次 Teacher（`no_grad`）和一次 Student，算出长度 $T$ 的逐位置 KL 向量后取均值 `loss = kl_vec.mean()`，然后**整条序列只调一次 `loss.backward()` 和 `optimizer.step()`**。PyTorch 自动微分会自动把 $T$ 个位置对共享参数的梯度累加起来（和 [Part I](/writing/dda5001-final-project-part1/) 里所有位置共享线性分类器权重是一样的道理）。
+
+至于 LoRA 的反向传播，把 $h = W_0 z + \frac{\alpha}{r} B (A z)$ 拆成“冻结主路”和“低秩旁路”（本项目 $r=16, \alpha=32$，挂载在 `q/k/v/o_proj`）：
+
+1. **主路 $W_0$ 不算自己的权重梯度，但必须回传激活梯度**。虽然 `W_0.requires_grad = False`，不存 $\partial\mathcal{L}/\partial W_0$，但上游梯度 $g_h$ 必须经过 $\frac{\partial\mathcal{L}}{\partial z} = W_0^\top g_h + s A^\top B^\top g_h$ 才能继续传回更浅层的 LoRA 模块。`schema_opd.py` 第 169 行写了一句 `trainer.model.enable_input_require_grads()`，就是防止基底全冻结 + `gradient_checkpointing` 时检查点把底层梯度链条截断。
+2. **旁路 $B$ 和 $A$ 按线性层外积更新**。记 $u = A z \in \mathbb{R}^r$、缩放系数 $s = \alpha/r$：
+
+$$
+\frac{\partial \mathcal{L}}{\partial B} = s \cdot g_h (Az)^\top, \qquad \frac{\partial \mathcal{L}}{\partial A} = \left(s B^\top g_h\right) z^\top
+$$
+
+**易混点**：LoRA 初始化时 $A$ 取随机小值、**$B=0$**。第 0 步时 $\Delta W = sBA = 0$，保证初始模型与原版 `Qwen3-1.7B` 完全一致。那为什么 $B=0$ 不会让梯度永远卡死？看上面两个公式就知道了：在 Step 1 时因为 $B=0$，所以 $\partial\mathcal{L}/\partial A = 0$，矩阵 $A$ 确实不动；但因为 $A \neq 0$，所以 $u=Az \neq 0$，**$\partial\mathcal{L}/\partial B$ 在第一步就非零**！更新完一次后 $B\neq 0$，从 Step 2 开始 $A$ 和 $B$ 就都能正常收到梯度了。
+
+## 显存账本与工程实现
+
+**把基座参数从混合精度训练的 12~16 bytes/param 压回冻结的 2 bytes/param，再加上 Top-128 截断和梯度检查点，才把 1.7B + 4B 双模型塞进 21.99 GiB 显存；代价是序列自回归 rollout 带来了约 37 倍的耗时。**
+
+把这里和我在 [CS336 Resource Accounting](/writing/cs336-resource-accounting/) 里记的 HBM 账本对照一下，数额就非常清楚：
+
+- **12 bytes vs. 16 bytes**：在 CS336 Lec 2 的教学模型里，混合精度 AdamW 算的是 `2B(W) + 2B(G) + 8B(FP32 m, v) = 12 bytes/param`；实际工程框架（如含 FP32 Master Weights 防止 BF16 下溢的混合精度更新）常需要额外 `4B` 主权重副本，也就是 `16 bytes/param`。如果不加 LoRA，光 `1.7B` 学生模型静态训练显存就要 $20.4\sim 27.2\text{ GB}$，在 24 GB 单卡上再加上 3072 长序列激活和 4B 教师肯定爆显存。
+- **LoRA 下的实测开销**：冻结后 `1.7B` 学生（约 3.4 GB）和 `4B` 教师（约 8.0 GB）都压回 `2 bytes/param`，可训练的 LoRA 仅占几十 MB。实测 SFT 峰值 **9.08 GiB**（166.6 s），OPD 峰值 **21.99 GiB**（6172.8 s，约 103 分钟）。OPD 慢约 37 倍的原因也正好呼应 CS336 的瓶颈判断：SFT 是整条序列并行的 Compute-bound，而 OPD 每一题都得做串行自回归解码（Memory-bandwidth-bound，且 `batch=1`）。
+- **框架与环境隔离**：整个仓库没有手写底层循环，而是拆成 3 个独立虚拟环境规避 PyTorch / CUDA / `datasets` 依赖冲突——`env/sft`（`trl==0.25.1`）、`env/opd`（`trl==1.8.0`）、`env/eval`（`vllm==0.11.2` + `math-verify==0.9.0` + Google `IFEval`）。评测前 `evaluate.py` 先在 CPU 上 `merge_and_unload()` 把 LoRA 融合进 $W_0$ 再交给 vLLM，并用 `SHA-256` 为每个题目的 4 次抽样生成确定性种子。这让前面集群 `20492` 在 `opd-ifeval` 跑完 `512/2164` 条超时后，`20516` 只需要对齐到 `128` batch 边界就能无缝续跑完剩余 `1652` 条。
+
+## 实验结果与难度分化
+
+**OPD 只看了一遍 160 题，在 MATH-500 `pass@1` 上就比看 3.2 遍的 SFT 高出 1.50 个百分点；但拆开 Level 1–5 会发现，OPD 的优势主要集中在中等偏难题（Level 3–4），到了最难的 Level 5 两者打平。**
+
+<MediaFigure
+  src={mathLevelResults}
+  alt="Part II 实测结果双面板图。左图展示 MATH-500 各难度 Level 1 至 5 的 pass@1 折线，OPD 在 Level 3 和 Level 4 明显领先 SFT，而在 Level 5 两者接近；右图对比 MATH-500 与 IFEval 的总 pass@1。"
+  caption="MATH-500 分难度曲线与总体指标对比。数据来自本次 A100 完整运行的 summary.csv 与 analysis.json。"
+/>
+
+| MATH-500 难度（题数） | Original |        SFT |        OPD | Teacher |    OPD − SFT | 逐题胜 / 负 / 平（OPD vs SFT） |
+| --------------------- | -------: | ---------: | ---------: | ------: | -----------: | ------------------------------ |
+| Level 1（43）         |   94.77% |     93.60% | **95.35%** |  97.67% |     +1.74 pp | 2 / 1 / 40                     |
+| Level 2（90）         |   84.17% |     88.33% | **88.89%** |  97.22% |     +0.56 pp | 11 / 9 / 70                    |
+| Level 3（105）        |   82.14% |     82.86% | **85.95%** |  92.86% | **+3.10 pp** | 18 / 13 / 74                   |
+| Level 4（128）        |   71.48% |     77.54% | **80.08%** |  89.26% | **+2.54 pp** | 21 / 12 / 95                   |
+| Level 5（134）        |   47.01% | **51.87%** |     51.68% |  71.83% |     -0.19 pp | 23 / 28 / 83                   |
+
+挑几个具体样本看下来，数字背后的机制会比平均值直观得多：
+
+1. **训练集上的前缀分叉（ID `60d78405...`，Rollout 24）**：化简连乘 $\frac{8}{4}\cdot\frac{12}{8}\cdots\frac{2008}{2004}$ 时，离线教师（1,022 tokens）从 $k=1$ 设 $\frac{k+1}{k}$ 再列方程交叉相乘解 $n=501$；而学生自己生成的 rollout（399 tokens）从 $k=2$ 直接写成 $\frac{k}{k-1}$ 并心算 $2008=4\cdot 502$ 一步消元得 `502`。OPD 是在学生自己的这条前缀上做 Top-128 概率对齐，不会强迫它背下老师那套冗长下标。
+2. **Level 3 自我纠错案例（`test/number_theory/45.json`, draw 0）**：求 $\gcd(6432, 132) + 11$。Original 和 SFT 都错算成 $6432 \div 132 = 48$ 余 $0$ 并直接交出 $\boxed{143}$；OPD 开头也犯了一模一样的除法幻觉，但紧接着自己写出一句 _"Wait — that can't be right... let's check with a different method"_，切换成质因数分解算出 $\gcd=12$、正确输出 $\boxed{23}$。这呼应了 Forward KL 的 Mode-Covering 特性：在中等偏难题（Level 3–4）上，学生本来就具备大部分前置知识，on-policy 软监督帮它把容易走偏的推导拉回来。
+3. **Level 2/5 的另一面（`test/precalculus/697.json` 与 Level 5 打平）**：在化简 $\tan 100^\circ + 4\sin 100^\circ$ 时，SFT 算出 `-1.7318` 并果断识别成 $\boxed{-\sqrt{3}}$，而 OPD 虽然推导恒等式很顺畅，却犹豫是否该交近似值、最后把没化简完的 $\boxed{-\tan 80^\circ + 4\sin 80^\circ}$ 填了进去导致判错。而在最难的 Level 5（原模型只有 47.01%）上，OPD 和 SFT 几乎打平（SFT 逐题还多赢几道，28 vs 23）——因为超难题上学生自己 rollout 一开始就找不到方向，只在错误后缀上做局部 token 对齐，反而不如 SFT 直接给它看完整正确模板来得管用。
+4. **跨任务权衡（IFEval 541 题）**：因为两个模型全程只训了数学（结尾固定 `\boxed{}`），通用指令遵循 `pass@1` 分别微跌 `-1.16 pp`（SFT）和 `-1.62 pp`（OPD）；比如在 Prompt `1348`（要求不能出现逗号）里，SFT 和 OPD 都保留了高亮段落数和关键词要求，但双双写出了 `"cited over 10,000 times"` 而栽在千分位逗号上。不过靠着 LoRA 的低秩约束，两者的 `pass@4` 几乎没掉（SFT 77.63% 持平，OPD 77.26% 仅净少 2 题），没有发生灾难性遗忘。
+
+另外也记一笔实验控制上的局限：SFT 和 OPD 在这次课程设定里**同时**改变了轨迹来源、损失函数和更新预算（64 步 batch 8 vs 160 步 batch 1），所以严格来说不是单变量消融，结论只对应当前这组单卡配方。
+
+## 复盘与未解问题
+
+这次作业代码部分主要是 `analysis_exercises.py` 里的两个统计练习（按难度汇总 `math_by_level` 和 IFEval 的 `pass@4` 状态迁移矩阵 `ifeval_transitions`）。我自己动手写完时主要踩过两个典型小坑：一个是取分组字典时把方括号 `grouped[level]` 敲成了圆括号，另一个是键名写漏了下划线（`pass_at1` vs `pass_at_1`），以及一开始把 `ifeval_transitions` 理解成了单个装题对象的四分类字典而不是分 `"sft"` / `"opd"` 统计的整数计数。修完之后 `check_analysis.py` 和 `analyze_results.py` 就一次性过了。
+
+后面如果有机会继续往深处做，还留着几个值得验证的问题：
+
+1. **先 SFT 打底、再 OPD 拔高**：既然 Level 5 上 SFT 能靠完整模板补足学生“完全不会起手”的短板，而 Level 3–4 上 OPD 擅长治暴露偏差，把两者串联起来（SFT → OPD，或者 TRL 里把 `lmbda` 设在 `0.5` 混合）会不会在 Level 5 上也突破 51.8%？
+2. **闭源/跨词表场景下的折中**：当教师和学生词表不同没法做 Top-128 对齐时，除了离线拒绝采样 + SFT，现在一些自我上下文蒸馏（Self-Distillation，让同词表模型自己看答案/提示后当自己的老师）在实际代码或推理任务里到底能有多稳定？
+
+相关延伸可以看 [Part I 预训练复盘](/writing/dda5001-final-project-part1/)、[CS336 显存与算力账本](/writing/cs336-resource-accounting/)，以及 [现代 Transformer 架构](/writing/cs336-architectures/)。实验配置与课程说明来自 [DDA5001 26Fall 仓库](https://github.com/CUHKSZ-Course/DDA5001-26Fall)（`p2/`），蒸馏目标参考 [Generalized Knowledge Distillation (GKD)](https://arxiv.org/abs/2306.13649)。

@@ -1,0 +1,415 @@
+---
+import {
+  buildStudentDistribution,
+  computeKlMetrics,
+  formatMetric,
+  SCENARIOS,
+} from './kl-divergence';
+
+const initialScenario = SCENARIOS.synonym;
+const q0 = initialScenario.candidates.map((c) => c.teacherProb);
+const initialStudent = buildStudentDistribution(q0, 0.85, 0.05);
+const initialMetrics = computeKlMetrics(q0, initialStudent);
+---
+
+<kl-divergence-lab>
+  <fieldset disabled>
+    <legend>交互实验：Forward KL vs. Reverse KL 与脉冲交叉熵</legend>
+    <div class="scenario-row" role="group" aria-label="前缀场景选择">
+      {
+        Object.values(SCENARIOS).map((scenario) => (
+          <button
+            type="button"
+            data-scenario={scenario.id}
+            aria-pressed={scenario.id === 'synonym'}
+          >
+            {scenario.label}
+          </button>
+        ))
+      }
+    </div>
+
+    <div class="prefix-box">
+      <span>当前前缀：</span>
+      <code data-prefix>{initialScenario.prefix}</code>
+    </div>
+
+    <div class="bars" aria-label="教师与学生候选词概率对比">
+      {
+        initialScenario.candidates.map((cand, index) => (
+          <div class="bar-row" data-row={index}>
+            <div class="bar-head">
+              <code data-token={index}>{cand.token}</code>
+              <span class="probs">
+                Teacher <b data-q={index}>{cand.teacherProb.toFixed(2)}</b> · Student{' '}
+                <b data-p={index}>{initialStudent[index].toFixed(2)}</b>
+              </span>
+            </div>
+            <div class="track">
+              <div
+                class="fill teacher"
+                data-qbar={index}
+                style={`width: ${cand.teacherProb * 100}%`}
+              />
+            </div>
+            <div class="track">
+              <div
+                class="fill student"
+                data-pbar={index}
+                style={`width: ${initialStudent[index] * 100}%`}
+              />
+            </div>
+          </div>
+        ))
+      }
+      <div class="legend-row" aria-hidden="true">
+        <span><i class="swatch teacher"></i>Teacher Top-K 软分布 q</span>
+        <span><i class="swatch student"></i>Student 预测分布 p</span>
+      </div>
+    </div>
+
+    <div class="controls">
+      <label>
+        <span>
+          候选 1 概率 p₁
+          <b data-val="p1">{initialStudent[0].toFixed(2)}</b>
+        </span>
+        <input
+          type="range"
+          aria-label="候选 1 概率"
+          data-input="p1"
+          min="0.05"
+          max="0.96"
+          step="0.01"
+          value="0.85"
+        />
+      </label>
+      <label>
+        <span>
+          候选 2 概率 p₂
+          <b data-val="p2">{initialStudent[1].toFixed(2)}</b>
+        </span>
+        <input
+          type="range"
+          aria-label="候选 2 概率"
+          data-input="p2"
+          min="0.01"
+          max="0.80"
+          step="0.01"
+          value="0.05"
+        />
+      </label>
+    </div>
+
+    <div class="presets">
+      <button type="button" data-preset="match">完美拟合 p = q</button>
+      <button type="button" data-preset="collapse">漏掉次优分支 (Mode-Seeking)</button>
+      <button type="button" data-preset="uniform">均匀猜测</button>
+    </div>
+
+    <div class="metrics-grid">
+      <div>
+        <span>教师熵 H(q)（软标签下界）</span>
+        <code data-m="hq">{formatMetric(initialMetrics.teacherEntropy)}</code>
+      </div>
+      <div>
+        <span>软交叉熵 H(q, p)</span>
+        <code data-m="ce">{formatMetric(initialMetrics.softCrossEntropy)}</code>
+      </div>
+      <div>
+        <span>Forward KL D(q ∥ p)</span>
+        <code data-m="fkl">{formatMetric(initialMetrics.forwardKl)}</code>
+      </div>
+      <div>
+        <span>Reverse KL D(p ∥ q)</span>
+        <code data-m="rkl">{formatMetric(initialMetrics.reverseKl)}</code>
+      </div>
+    </div>
+
+    <output role="status" aria-live="polite">
+      Forward KL = {formatMetric(initialMetrics.forwardKl)}，Reverse KL ={' '}
+      {formatMetric(initialMetrics.reverseKl)}，One-hot SFT Loss ={' '}
+      {formatMetric(initialMetrics.oneHotCrossEntropy)}；H(q, p) − H(q) ={' '}
+      {formatMetric(initialMetrics.forwardKl)}。
+    </output>
+    <p class="hint">
+      试着点击「漏掉次优分支」：One-hot SFT 的 loss 几乎为 0，Reverse KL 也相对温和，但
+      Forward KL 会急剧飙升——这就是 Mode-Covering 防止漏掉合理分支的机制。
+    </p>
+  </fieldset>
+</kl-divergence-lab>
+
+<script>
+  import {
+    buildStudentDistribution,
+    computeKlMetrics,
+    formatMetric,
+    SCENARIOS,
+    type KlScenario,
+  } from './kl-divergence';
+
+  class KlDivergenceLab extends HTMLElement {
+    connectedCallback() {
+      const fieldset = this.querySelector('fieldset');
+      const scenarioButtons = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-scenario]'),
+      );
+      const presetButtons = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-preset]'),
+      );
+      const p1Input = this.querySelector<HTMLInputElement>('[data-input="p1"]');
+      const p2Input = this.querySelector<HTMLInputElement>('[data-input="p2"]');
+      const prefixEl = this.querySelector('[data-prefix]');
+      const output = this.querySelector('output');
+      if (!fieldset || !p1Input || !p2Input || !prefixEl || !output) return;
+
+      let activeScenario: KlScenario = SCENARIOS.synonym;
+
+      const render = () => {
+        const q = activeScenario.candidates.map((c) => c.teacherProb);
+        const p = buildStudentDistribution(q, Number(p1Input.value), Number(p2Input.value));
+        const metrics = computeKlMetrics(q, p);
+
+        prefixEl.textContent = activeScenario.prefix;
+        activeScenario.candidates.forEach((cand, idx) => {
+          const tokEl = this.querySelector(`[data-token="${idx}"]`);
+          const qEl = this.querySelector(`[data-q="${idx}"]`);
+          const pEl = this.querySelector(`[data-p="${idx}"]`);
+          const qBar = this.querySelector<HTMLElement>(`[data-qbar="${idx}"]`);
+          const pBar = this.querySelector<HTMLElement>(`[data-pbar="${idx}"]`);
+          if (tokEl) tokEl.textContent = cand.token;
+          if (qEl) qEl.textContent = cand.teacherProb.toFixed(2);
+          if (pEl) pEl.textContent = p[idx].toFixed(2);
+          if (qBar) qBar.style.width = `${cand.teacherProb * 100}%`;
+          if (pBar) pBar.style.width = `${p[idx] * 100}%`;
+        });
+
+        const v1 = this.querySelector('[data-val="p1"]');
+        const v2 = this.querySelector('[data-val="p2"]');
+        if (v1) v1.textContent = p[0].toFixed(2);
+        if (v2) v2.textContent = p[1].toFixed(2);
+
+        const setMetric = (key: string, val: number) => {
+          const el = this.querySelector(`[data-m="${key}"]`);
+          if (el) el.textContent = formatMetric(val);
+        };
+        setMetric('hq', metrics.teacherEntropy);
+        setMetric('ce', metrics.softCrossEntropy);
+        setMetric('fkl', metrics.forwardKl);
+        setMetric('rkl', metrics.reverseKl);
+
+        output.value = `Forward KL = ${formatMetric(metrics.forwardKl)}，Reverse KL = ${formatMetric(metrics.reverseKl)}，One-hot SFT Loss = ${formatMetric(metrics.oneHotCrossEntropy)}；H(q, p) − H(q) = ${formatMetric(metrics.forwardKl)}。`;
+      };
+
+      scenarioButtons.forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.scenario as KlScenario['id'];
+          if (!SCENARIOS[id]) return;
+          activeScenario = SCENARIOS[id];
+          scenarioButtons.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+          render();
+        };
+      });
+
+      presetButtons.forEach((btn) => {
+        btn.onclick = () => {
+          const q = activeScenario.candidates.map((c) => c.teacherProb);
+          if (btn.dataset.preset === 'match') {
+            p1Input.value = String(q[0]);
+            p2Input.value = String(q[1]);
+          } else if (btn.dataset.preset === 'collapse') {
+            p1Input.value = '0.96';
+            p2Input.value = '0.01';
+          } else {
+            p1Input.value = '0.34';
+            p2Input.value = '0.33';
+          }
+          render();
+        };
+      });
+
+      fieldset.oninput = render;
+      fieldset.disabled = false;
+      render();
+    }
+  }
+
+  customElements.define('kl-divergence-lab', KlDivergenceLab);
+</script>
+
+<style>
+  kl-divergence-lab {
+    display: block;
+    margin-block: 1.75rem;
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+
+  fieldset {
+    min-inline-size: 0;
+    padding: clamp(0.65rem, 2.5vw, 1.1rem);
+    border: 1px solid var(--line);
+    background: var(--paper-raised);
+  }
+
+  legend {
+    padding-inline: 0.4rem;
+    font-weight: 650;
+  }
+
+  .scenario-row,
+  .presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  button {
+    min-height: 2.75rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--ink-soft);
+    border-radius: 0.2rem;
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  button[aria-pressed='true'] {
+    border-color: var(--accent);
+    box-shadow: inset 0 -3px var(--accent);
+    font-weight: 650;
+  }
+
+  .prefix-box {
+    margin-block: 0.75rem;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    overflow-wrap: anywhere;
+  }
+
+  .prefix-box span {
+    color: var(--ink-soft);
+    font-size: 0.82rem;
+  }
+
+  .bars {
+    display: grid;
+    gap: 0.55rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .bar-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.3rem;
+    font-size: 0.84rem;
+  }
+
+  .probs {
+    color: var(--ink-soft);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .track {
+    height: 0.45rem;
+    margin-top: 0.2rem;
+    background: var(--line);
+    overflow: hidden;
+  }
+
+  .fill {
+    height: 100%;
+    transition: width 120ms ease-out;
+  }
+
+  .fill.teacher,
+  .swatch.teacher {
+    background: var(--ink-soft);
+  }
+
+  .fill.student,
+  .swatch.student {
+    background: var(--accent);
+  }
+
+  .legend-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    font-size: 0.8rem;
+    color: var(--ink-soft);
+  }
+
+  .legend-row span {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .swatch {
+    display: inline-block;
+    width: 0.85rem;
+    height: 0.45rem;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+    gap: 0.6rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  label span {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  input[type='range'] {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    accent-color: var(--accent);
+  }
+
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+    gap: 0.45rem;
+    margin-top: 0.8rem;
+  }
+
+  .metrics-grid div {
+    padding: 0.45rem 0.55rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+  }
+
+  .metrics-grid span,
+  .metrics-grid code {
+    display: block;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .metrics-grid span {
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+  }
+
+  output {
+    display: block;
+    margin-top: 0.75rem;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+
+  .hint {
+    margin: 0.45rem 0 0;
+    color: var(--ink-soft);
+    font-size: 0.82rem;
+  }
+</style>

@@ -1,0 +1,264 @@
+---
+import { getPhaseState, OPD_PHASES } from './opd-lora';
+
+const defaultStep: 1 | 2 = 1;
+---
+
+<opd-lora-lab>
+  <fieldset>
+    <legend>单步 OPD 流水线与 LoRA 反向传播</legend>
+    <div class="controls">
+      {
+        OPD_PHASES.map((phase) => {
+          const st = getPhaseState(phase, defaultStep);
+          return (
+            <button
+              type="button"
+              data-phase={phase}
+              aria-pressed={phase === 'backward'}
+              disabled
+            >
+              {st.label}
+            </button>
+          );
+        })
+      }
+    </div>
+
+    <div class="step-toggle" role="group" aria-label="LoRA 初始化步数切换">
+      <button type="button" data-step="1" aria-pressed="true" disabled>
+        Step 1（初始 B = 0）
+      </button>
+      <button type="button" data-step="2" aria-pressed="false" disabled>
+        Step 2+（B ≠ 0）
+      </button>
+    </div>
+
+    {
+      OPD_PHASES.map((phase) => {
+        const st1 = getPhaseState(phase, 1);
+        const st2 = getPhaseState(phase, 2);
+        return (
+          <div class="panel" data-panel={phase} hidden={phase !== 'backward'}>
+            <p class="direction" data-dir={phase}>
+              {st1.directionNote}
+            </p>
+            <div class="grid">
+              <div class="card">
+                <span>循环粒度</span>
+                <strong>{st1.loopScope}</strong>
+              </div>
+              <div class="card">
+                <span>Student（1.7B + LoRA）</span>
+                <strong>{st1.studentRole}</strong>
+              </div>
+              <div class="card">
+                <span>Teacher（冻结 4B）</span>
+                <strong>{st1.teacherRole}</strong>
+              </div>
+            </div>
+            <div class="grads">
+              <div>
+                <span>基座 W₀.grad</span>
+                <code>{st1.w0Grad}</code>
+              </div>
+              <div>
+                <span>LoRA B.grad（d × r）</span>
+                <code>{st1.bGrad}</code>
+              </div>
+              <div>
+                <span>LoRA A.grad（r × k）</span>
+                <code data-step1={st1.aGrad} data-step2={st2.aGrad} data-agrad>
+                  {st1.aGrad}
+                </code>
+              </div>
+            </div>
+            <p class="summary" data-s1={st1.summary} data-s2={st2.summary} data-summary>
+              {st1.summary}
+            </p>
+          </div>
+        );
+      })
+    }
+
+    <output role="status" aria-live="polite">
+      {getPhaseState('backward', 1).summary}
+    </output>
+  </fieldset>
+</opd-lora-lab>
+
+<script>
+  class OpdLoraLab extends HTMLElement {
+    connectedCallback() {
+      const phaseButtons = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-phase]'),
+      );
+      const stepButtons = Array.from(
+        this.querySelectorAll<HTMLButtonElement>('[data-step]'),
+      );
+      const panels = Array.from(this.querySelectorAll<HTMLElement>('[data-panel]'));
+      const output = this.querySelector('output');
+      if (!output) return;
+
+      let activePhase = 'backward';
+      let activeStep = '1';
+
+      const sync = () => {
+        phaseButtons.forEach((btn) =>
+          btn.setAttribute('aria-pressed', String(btn.dataset.phase === activePhase)),
+        );
+        stepButtons.forEach((btn) =>
+          btn.setAttribute('aria-pressed', String(btn.dataset.step === activeStep)),
+        );
+        panels.forEach((panel) => {
+          const isCurrent = panel.dataset.panel === activePhase;
+          panel.hidden = !isCurrent;
+          const aGrad = panel.querySelector<HTMLElement>('[data-agrad]');
+          const summary = panel.querySelector<HTMLElement>('[data-summary]');
+          if (aGrad) {
+            aGrad.textContent =
+              activeStep === '1'
+                ? (aGrad.dataset.step1 ?? '')
+                : (aGrad.dataset.step2 ?? '');
+          }
+          if (summary) {
+            const text =
+              activeStep === '1' ? (summary.dataset.s1 ?? '') : (summary.dataset.s2 ?? '');
+            summary.textContent = text;
+            if (isCurrent) output.value = text;
+          }
+        });
+      };
+
+      phaseButtons.forEach((btn) => {
+        btn.disabled = false;
+        btn.onclick = () => {
+          activePhase = btn.dataset.phase ?? 'backward';
+          sync();
+        };
+      });
+
+      stepButtons.forEach((btn) => {
+        btn.disabled = false;
+        btn.onclick = () => {
+          activeStep = btn.dataset.step ?? '1';
+          sync();
+        };
+      });
+
+      sync();
+    }
+  }
+
+  customElements.define('opd-lora-lab', OpdLoraLab);
+</script>
+
+<style>
+  opd-lora-lab {
+    display: block;
+    margin-block: 1.75rem;
+    font-family: var(--font-sans);
+    font-size: 0.9rem;
+    line-height: 1.5;
+  }
+
+  fieldset {
+    min-inline-size: 0;
+    padding: clamp(0.65rem, 2.5vw, 1.1rem);
+    border: 1px solid var(--line);
+    background: var(--paper-raised);
+  }
+
+  legend {
+    padding-inline: 0.4rem;
+    font-weight: 650;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr));
+    gap: 0.4rem;
+  }
+
+  .step-toggle {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.55rem;
+  }
+
+  button {
+    min-height: 2.75rem;
+    padding: 0.35rem 0.6rem;
+    border: 1px solid var(--ink-soft);
+    border-radius: 0.2rem;
+    color: var(--ink);
+    background: var(--paper);
+    font: inherit;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+
+  button[aria-pressed='true'] {
+    border-color: var(--accent);
+    box-shadow: inset 0 -3px var(--accent);
+    font-weight: 650;
+  }
+
+  .panel[hidden] {
+    display: none;
+  }
+
+  .direction {
+    margin: 0.8rem 0 0.65rem;
+    text-align: center;
+    font-weight: 650;
+    color: var(--accent);
+  }
+
+  .grid,
+  .grads {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.5rem;
+  }
+
+  .grads {
+    margin-top: 0.55rem;
+  }
+
+  .card,
+  .grads div {
+    padding: 0.55rem;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    overflow-wrap: anywhere;
+  }
+
+  .card span,
+  .grads span {
+    display: block;
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+  }
+
+  .card strong,
+  .grads code {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 0.85rem;
+  }
+
+  .summary {
+    margin: 0.65rem 0 0;
+    color: var(--ink-soft);
+    font-size: 0.84rem;
+  }
+
+  output {
+    display: block;
+    margin-top: 0.6rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+</style>
