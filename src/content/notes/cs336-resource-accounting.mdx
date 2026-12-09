@@ -2,7 +2,7 @@
 title: CS336 学习记录 02：Resource Accounting
 description: 第二节从浮点数、FLOPs 和 Roofline，一路算到反向传播、训练显存、梯度累积和 activation checkpointing。开头整理了一张公式速查卡和两道 napkin math 例题，正文保留推导过程。
 date: 2026-09-21
-updated: 2026-10-23
+updated: 2026-12-09
 tags: [LLM, CS336, systems, GPU, performance]
 series: [cs336]
 featured: false
@@ -32,7 +32,7 @@ import BatchAccumulation from '../../components/BatchAccumulation.astro';
 | [一次矩阵乘法](#flops-计数)                     | $(B\times D)\cdot(D\times K)$：$2BDK$ FLOPs                                  | 每个 $(i,j,k)$ 一次乘一次加                                                    |
 | [训练总计算量](#反向传播与-6nd)                 | $C\approx6ND$                                                                | $N$ = 参数量，$D$ = 训练 token 数。前向 $2ND$，反向 $4ND$；长 context 下会低估 |
 | [训练时间](#flops-与-mfu)                       | $T\approx\dfrac{6ND}{\#\text{GPUs}\times\text{peak FLOP/s}\times\text{MFU}}$ | MFU 能到 0.5 左右就算不错                                                      |
-| [训练显存（AdamW 混合精度）](#训练显存)         | $\approx12N$ bytes + activations                                             | 参数 2 + 梯度 2 + Adam 的 $m,v$ 各 4（FP32）                                   |
+| [训练显存（AdamW 混合精度）](#训练显存)         | $\approx12N$ bytes + activations                                             | 参数 2 + 梯度 2 + Adam 的 $m,v$ 各 4（FP32）；计入 FP32 master weights 为 $16N$ |
 | [最多能训多大的模型](#训练显存)                 | $N_{max}\approx\text{总显存}/12$                                             | 不含 activation，是上界。一张 80GB 卡大约 6.7B                                 |
 | [算术强度](#算术强度)                           | $AI=\text{FLOPs}/\text{Bytes moved}$                                         | bytes 要把读和写都算上                                                         |
 | [硬件强度](#硬件强度)                           | $\text{peak FLOP/s}/\text{memory bandwidth}$                                 | H100（BF16）约 295 FLOP/Byte                                                   |
@@ -449,6 +449,8 @@ RMSProp + gradient 的指数平均     -> Adam
 我一开始甚至把这四句看成了“四种开销”，后来才发现它只是在快速回顾 optimizer 的演化关系。和显存有关的只是最后一步：AdaGrad 每个参数存一个量（4 bytes），Adam 存两个（8 bytes）。
 
 另外视频画面里有一处变量名写法会让人以为又乘了一次 byte；官方源码里 gradient memory 是 `2 * num_parameters`，AdaGrad state 是 `4 * num_parameters`。这种 resource accounting 最稳的办法还是顺手检查一下单位：现在乘的是“参数个数”，还是已经算好的“bytes”。
+
+**易混点**：工程里也常看到“AdamW 混合精度每个参数占 16 bytes（优化器占 12 bytes）”的说法，比上面课上算的 $2+2+8=12\text{ bytes}$ 多出 4 bytes。差出来的这 4 bytes 是 **FP32 master weights（主权重副本）**：课程简化账没有单算副本；但前面提过 BF16 只有 7-bit mantissa，实际训练框架为了避免小步长更新在 BF16 上被舍入吞掉，常在优化器里额外存一份 FP32 权重副本用来累加更新，再转回 BF16 做前向和反向。这样优化器部分变成 $4\text{ (master weights)}+4\ (m)+4\ (v)=12\text{ bytes}$，加上 BF16 参数 2 bytes 和梯度 2 bytes 正好是 16 bytes（若梯度也用 FP32 则是 18 bytes）。像 LoRA 这类冻结主干的微调，省掉的正是梯度和这 8–12 bytes 的优化器状态，被冻住的主干只占 BF16 权重本身的 2 bytes/参数。
 
 ## 用计算换显存
 
