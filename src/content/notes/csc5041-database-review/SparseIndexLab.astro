@@ -1,0 +1,189 @@
+---
+import { traceSparseLookup } from './sparse-index';
+
+const initial = traceSparseLookup('ordered', 113);
+---
+
+<div class="sparse-lab" data-sparse-lab role="group" aria-label="稀疏索引定位实验">
+  <form data-controls hidden>
+    <label>
+      数据布局
+      <select name="layout">
+        <option value="ordered">按学号排序</option>
+        <option value="unclustered">Unclustered</option>
+      </select>
+    </label>
+    <label>
+      查找学号
+      <select name="key">
+        <option value="113">113</option>
+        <option value="104">104</option>
+        <option value="99">99（不存在）</option>
+      </select>
+    </label>
+  </form>
+  <p class="directory">稀疏索引：101 → 第 7 页，110 → 第 8 页</p>
+  <ul class="pages" aria-label="数据页">
+    {initial.pages.map((page) => (
+      <li data-page data-selected={page === initial.selected ? 'true' : 'false'}>
+        <div class="page-title">
+          <strong>第 {page.id} 页</strong>
+          <span data-read>{page === initial.selected ? '读取此页' : ''}</span>
+        </div>
+        <ul class="keys" aria-label="页内学号">
+          {Array.from({ length: 4 }, (_, index) => (
+            <li data-key hidden={index >= page.keys.length}
+              data-first={index === 0 ? 'true' : 'false'}
+              data-target={page.keys[index] === 113 ? 'true' : 'false'}>
+              {page.keys[index]}
+            </li>
+          ))}
+        </ul>
+      </li>
+    ))}
+  </ul>
+  <p class="result" role="status">查 113：选索引键 110，读取第 8 页，找到 113。</p>
+</div>
+
+<script>
+  import { traceSparseLookup, type Layout } from './sparse-index';
+
+  for (const lab of document.querySelectorAll('[data-sparse-lab]')) {
+    const controls = lab.querySelector<HTMLFormElement>('[data-controls]')!;
+    const status = lab.querySelector('[role="status"]')!;
+    const pageElements = lab.querySelectorAll<HTMLElement>('[data-page]');
+
+    function render() {
+      const fields = new FormData(controls);
+      const key = Number(fields.get('key'));
+      const { pages, selected, actual, found } = traceSparseLookup(fields.get('layout') as Layout, key);
+
+      pages.forEach((page, index) => {
+        const element = pageElements[index];
+        element.dataset.selected = String(page === selected);
+        element.querySelector('[data-read]')!.textContent = page === selected ? '读取此页' : '';
+        element.querySelectorAll<HTMLElement>('[data-key]').forEach((item, position) => {
+          const pageKey = page.keys[position];
+          item.hidden = pageKey === undefined;
+          item.textContent = pageKey === undefined ? '' : String(pageKey);
+          item.dataset.target = String(pageKey === key);
+        });
+      });
+
+      if (!selected) {
+        status.textContent = `查 ${key}：它小于最小索引键 101，无需读取数据页。`;
+        return;
+      }
+
+      const result = found
+        ? `找到 ${key}。`
+        : actual
+          ? `没找到，但记录在第 ${actual.id} 页。`
+          : '没找到，示例数据中也没有该学号。';
+      status.textContent = `查 ${key}：选索引键 ${selected.keys[0]}，读取第 ${selected.id} 页，${result}`;
+    }
+
+    controls.addEventListener('change', render);
+    render();
+    controls.hidden = false;
+  }
+</script>
+
+<style>
+  .sparse-lab {
+    padding: 1rem;
+    margin: 1.4rem 0;
+    border: 1px solid var(--line);
+    border-radius: 0.45rem;
+    background: var(--paper-raised);
+    font: 0.9rem/1.55 var(--font-sans);
+  }
+
+  .sparse-lab [hidden] {
+    display: none;
+  }
+
+  form,
+  .pages,
+  .keys,
+  .page-title {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  form {
+    gap: 0.8rem;
+  }
+
+  label {
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  select {
+    min-height: 2.2rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    color: inherit;
+    background: var(--paper-raised);
+  }
+
+  select:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+  }
+
+  .sparse-lab :is(.pages, .keys) {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .sparse-lab li {
+    padding: 0;
+    margin: 0;
+  }
+
+  .sparse-lab .pages > li {
+    flex: 1 1 12rem;
+    border: 1px solid var(--line);
+    border-radius: 0.35rem;
+    padding: 0.55rem;
+  }
+
+  .sparse-lab .pages > [data-selected='true'] {
+    border-color: currentColor;
+  }
+
+  .page-title {
+    justify-content: space-between;
+    margin-bottom: 0.4rem;
+  }
+
+  .sparse-lab .keys > li {
+    border: 1px solid var(--line);
+    border-radius: 0.2rem;
+    padding: 0.15rem 0.35rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-first='true'] {
+    font-weight: 700;
+  }
+
+  .sparse-lab .keys > [data-target='true'] {
+    border-color: currentColor;
+    text-decoration: underline;
+    font-weight: 700;
+  }
+
+  .sparse-lab .directory {
+    margin: 0.8rem 0 0.5rem;
+  }
+
+  .sparse-lab .result {
+    margin: 0.8rem 0 0;
+  }
+</style>
